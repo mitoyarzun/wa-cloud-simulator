@@ -125,6 +125,7 @@ const sandbox = createSandbox({
   numberPrefix: option("--number-prefix", "WACS_NUMBER_PREFIX"),
   names: option("--names", "WACS_NAMES"),
   token: option("--token", "WACS_TOKEN"),
+  provider: option("--provider", "WACS_PROVIDER"),
   dataFile: option("--data", "WACS_DATA") ?? join(homedir(), ".wa-cloud-simulator", `port-${port}.json`),
   // The checkbox of the page decides, and the file keeps that choice. A new --data file saves from the start.
   autosave: args.includes("--no-autosave") || args[0] === "replay" || demo ? false : args.includes("--autosave") ? true : option("--data", "WACS_DATA") !== undefined ? undefined : fromFile(),
@@ -161,10 +162,7 @@ else sandbox.server.listen(port, "127.0.0.1", () => {
   const c = sandbox.config;
   say(
     `wa-cloud-simulator is at ${pageUrl()}\n` +
-      `  Graph API base:   http://localhost:${port}\n` +
-      `  Webhooks go to:   ${c.webhookUrl}\n` +
-      `  Signature:        ${c.appSecret ? "on" : "OFF: set --app-secret to the app secret of your app"}\n` +
-      `  Business line:    +${c.displayNumber} (phone number id ${c.phoneNumberId})\n` +
+      sandbox.lines(port).map(([label, value]) => `  ${`${label}:`.padEnd(18)}${value}\n`).join("") +
       `  Autosave:         ${sandbox.snapshot().config.autosave ? `on, to ${c.dataFile}` : "off"}\n` +
       `  Token:            ${c.token ? "on: the control API and the page need it" : "off"}\n`,
   );

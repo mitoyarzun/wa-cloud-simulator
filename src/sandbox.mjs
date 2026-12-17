@@ -6,13 +6,13 @@
 // prove agreement with Meta.
 
 import { createServer } from "node:http";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { CATEGORIES, CHECKED, GRAPH_VERSION, LIMITS, REQUEST_ERRORS, UNSUPPORTED, statusError } from "./meta.mjs";
-import { lint } from "./lint.mjs";
+import { CATEGORIES, CHECKED, GRAPH_VERSION, LIMITS } from "./meta.mjs";
+import { providerOf } from "./providers/index.mjs";
 import { DEFAULT_MASKS, SESSION_FORMAT, replay, shapeOf } from "./session.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -45,28 +45,14 @@ function nameSet(value) {
   return key;
 }
 
-/** The Graph error envelope. */
-function graphError(status, code, message, details) {
-  return {
-    status,
-    json: {
-      error: {
-        message,
-        type: "OAuthException",
-        code,
-        ...(details ? { error_data: { messaging_product: "whatsapp", details } } : {}),
-        fbtrace_id: randomBytes(8).toString("base64url"),
-      },
-    },
-  };
-}
-
 function digits(value) {
   return String(value ?? "").replace(/\D/g, "");
 }
 
 /**
  * Makes one sandbox. `options`:
+ * - provider: the provider that the sandbox stands in for. Default "meta": the WhatsApp Cloud API of Meta.
+ *   See src/providers/index.mjs for the others.
  * - webhookUrl: where the app under test gets its webhooks.
  * - appSecret: the key of the X-Hub-Signature-256 signature.
  * - phoneNumberId, displayNumber, businessAccountId: the identity of the business line.
@@ -86,7 +72,9 @@ function digits(value) {
  * - now, fetch, random: replaceable for tests.
  */
 export function createSandbox(options = {}) {
+  const provider = providerOf(options.provider);
   const cfg = {
+    provider: provider.name,
     webhookUrl: options.webhookUrl ?? "http://localhost:8787/webhook",
     appSecret: options.appSecret ?? "",
     phoneNumberId: options.phoneNumberId ?? "100000000000001",
@@ -218,10 +206,8 @@ export function createSandbox(options = {}) {
     saveTimer.unref?.();
   }
 
-  function wamid() {
-    state.seq += 1;
-    return `wamid.SIM${String(state.seq).padStart(6, "0")}${randomBytes(9).toString("base64url")}`;
-  }
+  /** A new message id, in the form of the provider. */
+  const newId = () => provider.messageId(ctx);
 
   function seconds() {
     return String(Math.floor(cfg.now() / 1000));
@@ -316,27 +302,6 @@ export function createSandbox(options = {}) {
 
   // ---- Webhooks to the app under test ----
 
-  function envelope(value) {
-    return {
-      object: "whatsapp_business_account",
-      entry: [
-        {
-          id: cfg.businessAccountId,
-          changes: [
-            {
-              value: {
-                messaging_product: "whatsapp",
-                metadata: { display_phone_number: cfg.displayNumber, phone_number_id: cfg.phoneNumberId },
-                ...value,
-              },
-              field: "messages",
-            },
-          ],
-        },
-      ],
-    };
-  }
-
   // Webhooks in flight. A burst of contacts must not open more connections than a local app accepts.
   let inFlight = 0;
   const line = [];
@@ -365,44 +330,43 @@ export function createSandbox(options = {}) {
     changed();
   }
 
-  /** One webhook, with the faults that are on: a pause, a second copy, new tries after a failure. */
-  async function deliver(kind, payload) {
+  /**
+   * One webhook, with the faults that are on: a pause, a second copy, new tries after a failure.
+   * `extra` goes to the provider with the payload: the contact and the message that the webhook is about.
+   */
+  async function deliver(kind, payload, extra = {}) {
     if (faults.delayMs > 0) await sleep(faults.delayMs);
-    const entry = await post(kind, payload, faults.delayMs > 0 ? "late" : null);
+    const entry = await post(kind, payload, faults.delayMs > 0 ? "late" : null, extra);
     if (entry.error && faults.retry) {
       (async () => {
         for (let i = 0; i < cfg.retryDelays.length; i++) {
           await sleep(cfg.retryDelays[i]);
           if (!faults.retry) return;
-          const again = await post(kind, payload, `retry ${i + 1}`);
+          const again = await post(kind, payload, `retry ${i + 1}`, extra);
           if (!again.error) return;
         }
       })();
     } else if (!entry.error && chance(faults.duplicate)) {
-      const timer = setTimeout(() => post(kind, payload, "duplicate"), 250);
+      const timer = setTimeout(() => post(kind, payload, "duplicate", extra), 250);
       timer.unref?.();
     }
     return entry;
   }
 
-  async function post(kind, payload, fault) {
+  async function post(kind, payload, fault, extra) {
     await takeSlot();
-    const raw = JSON.stringify(payload);
-    const signature = `sha256=${createHmac("sha256", cfg.appSecret).update(raw).digest("hex")}`;
+    const request = provider.request(ctx, kind, payload, extra);
     const entry = { at: cfg.now(), kind, status: 0, error: null, ms: 0, fault, payload };
     const started = Date.now();
     try {
-      const res = await cfg.fetch(cfg.webhookUrl, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-hub-signature-256": signature, "user-agent": "wa-cloud-simulator" },
-        body: raw,
-      });
+      const res = await cfg.fetch(request.url, { method: "POST", headers: request.headers, body: request.body });
       entry.status = res.status;
-      // Meta accepts only the status 200 as a success.
-      if (res.status !== 200) entry.error = (await res.text()).slice(0, 300) || `status ${res.status}`;
+      if (!provider.accepted(res.status)) entry.error = (await res.text()).slice(0, 300) || `status ${res.status}`;
+      // Some providers take the answer of the app as its next message. A copy of a webhook must not send it again.
+      else if (provider.answer && fault !== "duplicate") await provider.answer(ctx, kind, res, extra);
       else await res.body?.cancel?.();
     } catch (error) {
-      entry.error = `No answer from ${cfg.webhookUrl}: ${error?.cause?.code ?? error?.message ?? error}`;
+      entry.error = `No answer from ${request.url}: ${error?.cause?.code ?? error?.message ?? error}`;
     }
     freeSlot();
     entry.ms = Date.now() - started;
@@ -522,59 +486,52 @@ export function createSandbox(options = {}) {
     if (!contact) throw new Error("No contact with that number.");
     if (contact.noAccount) throw new Error("This number has no WhatsApp account. It cannot send a message.");
     if (contact.blocked) throw new Error("This contact blocked the business. Remove the block first.");
-    const id = wamid();
-    const wire = { from: waId, id, timestamp: seconds(), type: message.type };
-    const record = { id, dir: "in", at: cfg.now(), type: message.type, status: "sent" };
+    const record = { id: "", dir: "in", at: cfg.now(), type: message.type, status: "sent" };
+    /** The message in a form that each provider can read. */
+    const event = { contact, type: message.type };
     let action = { type: message.type };
     let inChat = true;
 
     if (message.type === "text") {
       const text = String(message.text ?? "");
       if (!text) throw new Error("The text is empty.");
-      wire.text = { body: text };
+      event.text = text;
       record.text = text;
       action.text = text;
     } else if (message.type === "button") {
-      wire.type = "interactive";
-      wire.interactive = { type: "button_reply", button_reply: { id: String(message.id), title: String(message.title) } };
-      if (message.contextId) wire.context = { from: cfg.displayNumber, id: String(message.contextId) };
+      event.button = { id: String(message.id), title: String(message.title), ...(message.contextId ? { contextId: String(message.contextId) } : {}) };
       record.type = "button";
       record.text = String(message.title);
       action.title = String(message.title);
     } else if (["image", "video", "audio", "document"].includes(message.type)) {
       const file = getMedia(message.mediaId);
       if (!file) throw new Error("No media with that id.");
-      const part = { mime_type: file.mime, sha256: file.sha256, id: file.id };
-      if (message.caption) part.caption = String(message.caption);
-      if (message.type === "document" && message.filename) part.filename = String(message.filename);
-      if (message.type === "audio" && message.voice) part.voice = true;
-      wire[message.type] = part;
-      record.media = { id: file.id, mime: file.mime, url: `/media/${file.id}`, ...(part.voice ? { voice: true } : {}) };
+      event.file = file;
+      if (message.caption) event.caption = String(message.caption);
+      if (message.type === "document" && message.filename) event.filename = String(message.filename);
+      if (message.type === "audio" && message.voice) event.voice = true;
+      record.media = { id: file.id, mime: file.mime, url: `/media/${file.id}`, ...(event.voice ? { voice: true } : {}) };
       if (message.caption) record.text = String(message.caption);
-      action = { ...action, mime: file.mime, size: file.bytes.length, ...(part.caption ? { caption: part.caption } : {}), ...(part.filename ? { filename: part.filename } : {}), ...(part.voice ? { voice: true } : {}) };
+      action = { ...action, mime: file.mime, size: file.bytes.length, ...(event.caption ? { caption: event.caption } : {}), ...(event.filename ? { filename: event.filename } : {}), ...(event.voice ? { voice: true } : {}) };
       if (file.bytes.length <= 200_000) action.data = file.bytes.toString("base64");
     } else if (message.type === "reaction") {
       const target = contact.messages.find((m) => m.id === String(message.messageId) && m.dir === "out");
       if (!target) throw new Error("No message of the business with that id.");
-      const emoji = String(message.emoji ?? "");
-      wire.reaction = { message_id: target.id, ...(emoji ? { emoji } : {}) };
-      if (emoji) target.reactionIn = emoji;
-      else delete target.reactionIn;
-      action = { type: "reaction", emoji, back: backOf(contact, target.id, "out") };
+      event.target = target;
+      event.emoji = String(message.emoji ?? "");
+      action = { type: "reaction", emoji: event.emoji, back: backOf(contact, target.id, "out") };
       inChat = false;
     } else if (message.type === "location") {
       const latitude = Number(message.latitude), longitude = Number(message.longitude);
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) throw new Error("A location needs a latitude and a longitude.");
-      wire.location = { latitude, longitude, ...(message.name ? { name: String(message.name) } : {}), ...(message.address ? { address: String(message.address) } : {}) };
-      record.location = wire.location;
-      action = { type: "location", ...wire.location };
+      event.location = { latitude, longitude, ...(message.name ? { name: String(message.name) } : {}), ...(message.address ? { address: String(message.address) } : {}) };
+      record.location = event.location;
+      action = { type: "location", ...event.location };
     } else if (message.type === "unsupported") {
-      const kind = String(message.kind ?? "poll_creation");
-      wire.errors = [{ code: UNSUPPORTED.code, title: UNSUPPORTED.title, message: UNSUPPORTED.title, error_data: { details: UNSUPPORTED.details } }];
-      wire.unsupported = { type: kind };
-      record.text = `A message of a kind that the Cloud API does not pass on (${kind})`;
+      event.kind = String(message.kind ?? "poll_creation");
+      record.text = `A message of a kind that the Cloud API does not pass on (${event.kind})`;
       record.note = true;
-      action.kind = kind;
+      action.kind = event.kind;
     } else {
       throw new Error("Unknown message type.");
     }
@@ -582,16 +539,23 @@ export function createSandbox(options = {}) {
     if (message.replyTo && message.type !== "button" && message.type !== "reaction") {
       const quoted = contact.messages.find((m) => m.id === String(message.replyTo) && m.dir === "out");
       if (!quoted) throw new Error("No message of the business with that id.");
-      wire.context = { from: cfg.displayNumber, id: quoted.id };
+      event.quoted = quoted;
       record.quote = { id: quoted.id, text: quoted.text || `[${quoted.type}]` };
       action.quote = backOf(contact, quoted.id, "out");
     }
 
+    // The provider makes the webhook before the chat changes: a provider that cannot carry this kind of message stops here.
+    record.id = event.id = newId();
+    const payload = provider.inbound(ctx, event);
+    if (event.target) {
+      if (event.emoji) event.target.reactionIn = event.emoji;
+      else delete event.target.reactionIn;
+    }
     note(waId, { do: action });
     if (inChat) contact.messages.push(record);
     contact.lastInboundAt = cfg.now();
     changed();
-    const delivery = await deliver("message", envelope({ contacts: [{ profile: { name: contact.name }, wa_id: waId }], messages: [wire] }));
+    const delivery = await deliver("message", payload, { contact, record });
     record.webhook = delivery.error ? { ok: false, error: delivery.error, status: delivery.status } : { ok: true };
     changed();
     return record;
@@ -605,11 +569,12 @@ export function createSandbox(options = {}) {
     const contact = state.contacts[waId];
     const record = contact?.messages.find((m) => m.id === String(messageId) && m.dir === "in");
     if (!record) throw new Error("No message of the contact with that id.");
+    if (!provider.revoke) throw new Error(`${provider.label} has no webhook for a deleted message.`);
+    const payload = provider.revoke(ctx, { id: newId(), contact, record });
     note(waId, { do: { type: "delete", back: backOf(contact, record.id, "in") } });
     record.deleted = true;
     changed();
-    const wire = { from: waId, id: wamid(), timestamp: seconds(), type: "revoke", revoke: { original_message_id: record.id } };
-    await deliver("message", envelope({ contacts: [{ profile: { name: contact.name }, wa_id: waId }], messages: [wire] }));
+    await deliver("message", payload, { contact, record });
     return true;
   }
 
@@ -676,18 +641,14 @@ export function createSandbox(options = {}) {
     const unread = contact.messages.filter((m) => m.dir === "out" && m.status === "delivered");
     for (const m of unread) m.status = "read";
     changed();
-    for (const m of unread) await deliver("status", envelope({ statuses: [statusOf(m, contact, "read")] }));
+    for (const m of unread) await emitStatus(m, contact, "read");
     return true;
   }
 
-  function statusOf(record, contact, status, errors) {
-    return {
-      id: record.id,
-      status,
-      timestamp: seconds(),
-      recipient_id: contact.waId,
-      ...(status === "failed" ? { errors } : status === "read" ? {} : { pricing: pricingOf(record) }),
-    };
+  /** One status webhook, when the provider has one for this status. `extra`: { reason, bare }. */
+  async function emitStatus(record, contact, status, extra = {}) {
+    const payload = provider.status(ctx, { record, contact, status, ...extra });
+    if (payload) await deliver("status", payload, { contact, record, status });
   }
 
   // ---- Contacts on autopilot ----
@@ -761,126 +722,63 @@ export function createSandbox(options = {}) {
     }
   }
 
-  function businessSends(phoneNumberId, body, version) {
-    if (phoneNumberId !== cfg.phoneNumberId) {
-      return graphError(400, 100, `Unsupported post request. Object with ID '${phoneNumberId}' does not exist.`);
-    }
-    if (!body || typeof body !== "object" || body.messaging_product !== "whatsapp") {
-      return graphError(400, 100, "(#100) The parameter messaging_product is required.");
-    }
+  /** A new message of the business, before the provider fills it. */
+  const newRecord = (type) => ({ id: newId(), dir: "out", at: cfg.now(), type, status: "sent" });
 
-    // Mark as read, with or without the typing indicator.
-    if (body.status === "read") {
-      const target = String(body.message_id ?? "");
-      const contact = Object.values(state.contacts).find((g) => g.messages.some((m) => m.id === target && m.dir === "in"));
-      if (!contact) return graphError(400, 100, "(#100) Invalid parameter", "The message_id is not a received message.");
-      for (const m of contact.messages) if (m.dir === "in") m.status = "read";
-      if (body.typing_indicator) setTyping(contact, true);
-      changed();
-      return { status: 200, json: { success: true } };
-    }
+  /** The kind of request failure that is on, when this request gets it. If not: null. */
+  const requestFault = () => (faults.graph !== "none" && chance(faults.graphRate) ? faults.graph : null);
 
-    const to = digits(body.to);
-    if (!to) return graphError(400, 100, "(#100) The parameter to is required.");
-    const type = String(body.type ?? "text");
-    const record = { id: wamid(), dir: "out", at: cfg.now(), type, status: "sent" };
-    let kind = "text";
+  /** The business marks a message of a contact as read. `typing` also shows the typing indicator. False: no such message. */
+  function businessReads(messageId, typing) {
+    const target = String(messageId ?? "");
+    const contact = Object.values(state.contacts).find((g) => g.messages.some((m) => m.id === target && m.dir === "in"));
+    if (!contact) return false;
+    for (const m of contact.messages) if (m.dir === "in") m.status = "read";
+    if (typing) setTyping(contact, true);
+    changed();
+    return true;
+  }
 
-    if (type === "text") {
-      const text = body.text?.body;
-      if (typeof text !== "string" || !text) return graphError(400, 100, "(#100) Invalid parameter", "text.body is required.");
-      if (text.length > LIMITS.textBody) return graphError(400, 100, "(#100) Invalid parameter", `text.body has more than ${LIMITS.textBody} characters.`);
-      record.text = text;
-      record.preview = body.text.preview_url === true;
-    } else if (type === "interactive") {
-      kind = "interactive";
-      const it = body.interactive ?? {};
-      const text = it.body?.text;
-      if (typeof text !== "string" || !text) return graphError(400, 100, "(#100) Invalid parameter", "interactive.body.text is required.");
-      record.text = text;
-      if (it.header?.type === "text" && it.header.text) record.header = String(it.header.text);
-      if (it.footer?.text) record.footer = String(it.footer.text);
-      if (it.type === "button") {
-        const buttons = Array.isArray(it.action?.buttons) ? it.action.buttons : [];
-        if (buttons.length < 1 || buttons.length > LIMITS.buttons) return graphError(400, 100, "(#100) Invalid parameter", `A button message has 1 to ${LIMITS.buttons} buttons.`);
-        record.buttons = [];
-        for (const b of buttons) {
-          const id = b?.reply?.id;
-          const title = b?.reply?.title;
-          if (b?.type !== "reply" || typeof id !== "string" || typeof title !== "string" || !title) return graphError(400, 100, "(#100) Invalid parameter", "Each button needs type reply, reply.id and reply.title.");
-          if (title.length > LIMITS.buttonTitle) return graphError(400, 100, "(#100) Invalid parameter", `A button title has ${LIMITS.buttonTitle} characters at most.`);
-          record.buttons.push({ id, title });
-        }
-      } else if (it.type === "cta_url") {
-        const p = it.action?.parameters ?? {};
-        if (it.action?.name !== "cta_url" || typeof p.display_text !== "string" || typeof p.url !== "string") return graphError(400, 100, "(#100) Invalid parameter", "A cta_url message needs action.name, parameters.display_text and parameters.url.");
-        record.link = { label: p.display_text, url: p.url };
-      } else {
-        return graphError(400, 100, "(#100) Invalid parameter", `wa-cloud-simulator does not support interactive type '${it.type}'.`);
-      }
-    } else if (type === "image" || type === "video" || type === "audio" || type === "document") {
-      kind = "media";
-      const part = body[type] ?? {};
-      if (typeof part.link !== "string" && typeof part.id !== "string") return graphError(400, 100, "(#100) Invalid parameter", `${type}.link or ${type}.id is required.`);
-      record.media = { url: part.link ?? `/media/${part.id}`, mime: type };
-      if (part.caption) record.text = String(part.caption);
-    } else if (type === "template") {
-      kind = "template";
-      const t = body.template ?? {};
-      if (typeof t.name !== "string" || typeof t.language?.code !== "string") return graphError(400, 100, "(#100) Invalid parameter", "template.name and template.language.code are required.");
-      record.template = {
-        name: t.name,
-        language: t.language.code,
-        params: (Array.isArray(t.components) ? t.components : []).flatMap((c) => (Array.isArray(c?.parameters) ? c.parameters.map((p) => ({ component: c.type, value: p?.text ?? p?.type })) : [])),
-      };
-    } else if (type === "location") {
-      kind = "other";
-      const latitude = Number(body.location?.latitude), longitude = Number(body.location?.longitude);
-      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return graphError(400, 100, "(#100) Invalid parameter", "location.latitude and location.longitude are required.");
-      record.location = { latitude, longitude, ...(body.location.name ? { name: String(body.location.name) } : {}), ...(body.location.address ? { address: String(body.location.address) } : {}) };
-    } else if (type === "reaction") {
-      // A reaction changes a message of the contact. It is not a new row of the chat.
-      const target = String(body.reaction?.message_id ?? "");
-      const contact = state.contacts[to];
-      const message = contact?.messages.find((m) => m.id === target && m.dir === "in");
-      if (!message) return graphError(400, 100, "(#100) Invalid parameter", "reaction.message_id is not a message of this contact.");
-      const emoji = String(body.reaction.emoji ?? "");
-      if (emoji) message.reactionOut = emoji;
-      else delete message.reactionOut;
-      note(to, { expect: { type: "reaction", text: emoji } });
-      changed();
-      // Only the sent status follows a reaction.
-      setImmediate(() => deliver("status", envelope({ statuses: [{ id: record.id, status: "sent", timestamp: seconds(), recipient_id: to }] })));
-      return { status: 200, json: { messaging_product: "whatsapp", contacts: [{ input: String(body.to), wa_id: to }], messages: [{ id: record.id }] } };
-    } else {
-      return graphError(400, 100, "(#100) Invalid parameter", `wa-cloud-simulator does not support message type '${type}'.`);
-    }
+  /** The business puts a reaction on a message of a contact. An empty emoji removes it. False: no such message. */
+  function businessReacts(to, messageId, emojiInput, record) {
+    const contact = state.contacts[to];
+    const message = contact?.messages.find((m) => m.id === String(messageId ?? "") && m.dir === "in");
+    if (!message) return false;
+    const emoji = String(emojiInput ?? "");
+    if (emoji) message.reactionOut = emoji;
+    else delete message.reactionOut;
+    note(to, { expect: { type: "reaction", text: emoji } });
+    changed();
+    setImmediate(() => emitStatus(record, contact, "sent", { bare: true }));
+    return true;
+  }
 
+  /**
+   * The business sends `record` to the number `to`. The provider made the record from a request of the app.
+   * `kind`: the counter of the contact. `template`: true passes outside of the window.
+   * Gives `{ contact, record, outcome }`. The outcome is "ok", "lost" or "outside". The statuses go out later.
+   */
+  function businessMessage({ to, record, kind = "text", template = false, quoteId, warnings, version }) {
     // Meta accepts a message to a number that has no chat with the business. The sandbox makes
     // that contact, so that a template to a new number is visible.
     const contact = state.contacts[to] ?? addContact({ waId: to, name: `+${to}` });
-    if (body.context?.message_id) {
-      const quoted = contact.messages.find((m) => m.id === String(body.context.message_id));
+    if (quoteId) {
+      const quoted = contact.messages.find((m) => m.id === String(quoteId));
       if (quoted) record.quote = { id: quoted.id, text: quoted.text || `[${quoted.type}]` };
     }
-    const warnings = lint(body);
-    if (warnings.length > 0) record.warnings = warnings;
+    if (warnings?.length > 0) record.warnings = warnings;
     if (version) {
       record.version = version;
       versions.add(version);
     }
 
     const lost = contact.blocked || contact.noAccount;
-    const outside = type !== "template" && !windowOpen(contact);
+    const outside = !template && !windowOpen(contact);
     contact.messages.push(record);
     setTyping(contact, false);
-    if (lost) {
+    if (lost || outside) {
       record.status = "failed";
-      record.error = `131026: ${contact.noAccount ? "the number has no WhatsApp account" : "the contact blocked the business"}. Meta gives the same error for the two causes.`;
-      contact.counts.failed += 1;
-    } else if (outside) {
-      record.status = "failed";
-      record.error = `131047: more than ${cfg.windowHours} hours since the last message of the contact. Only a template is possible.`;
+      record.error = provider.failText(ctx, outside && !lost ? "outside" : contact.noAccount ? "noAccount" : "blocked");
       contact.counts.failed += 1;
     } else {
       contact.counts[kind] = (contact.counts[kind] ?? 0) + 1;
@@ -890,18 +788,17 @@ export function createSandbox(options = {}) {
     note(to, { expect: shapeOf(record) });
     changed();
 
-    // The statuses go out after the answer to the send request, as with Meta.
+    // The statuses go out after the answer to the send request.
     setImmediate(async () => {
       if (lost || outside) {
-        await deliver("status", envelope({ statuses: [statusOf(record, contact, "failed", [statusError(lost ? "undeliverable" : "outsideWindow")])] }));
+        await emitStatus(record, contact, "failed", { reason: lost ? "undeliverable" : "outsideWindow" });
         return;
       }
       const order = faults.shuffleStatuses ? ["delivered", "sent"] : ["sent", "delivered"];
-      for (const status of order) await deliver("status", envelope({ statuses: [statusOf(record, contact, status)] }));
+      for (const status of order) await emitStatus(record, contact, status);
       autoAnswer(contact, record);
     });
-
-    return { status: 200, json: { messaging_product: "whatsapp", contacts: [{ input: String(body.to), wa_id: to }], messages: [{ id: record.id }] } };
+    return { contact, record, outcome: lost ? "lost" : outside ? "outside" : "ok" };
   }
 
   // ---- The view of the state for an interface ----
@@ -930,7 +827,7 @@ export function createSandbox(options = {}) {
       return { ...g, messages, cost, windowOpen: windowOpen(g) };
     });
     return {
-      config: { webhookUrl: cfg.webhookUrl, phoneNumberId: cfg.phoneNumberId, displayNumber: cfg.displayNumber, windowHours: cfg.windowHours, concurrency: cfg.concurrency, numberPrefix: cfg.numberPrefix, names: cfg.names, token: cfg.token !== "", nameSets: Object.keys(NAME_SETS), signed: cfg.appSecret !== "", autosave: saving, dataFile: cfg.dataFile, graphVersion: GRAPH_VERSION, checked: CHECKED },
+      config: { provider: provider.name, providerLabel: provider.label, webhookUrl: cfg.webhookUrl, phoneNumberId: cfg.phoneNumberId, displayNumber: cfg.displayNumber, windowHours: cfg.windowHours, concurrency: cfg.concurrency, numberPrefix: cfg.numberPrefix, names: cfg.names, token: cfg.token !== "", nameSets: Object.keys(NAME_SETS), signed: cfg.appSecret !== "", autosave: saving, dataFile: cfg.dataFile, graphVersion: GRAPH_VERSION, checked: CHECKED },
       versions: [...versions].sort(),
       now: cfg.now(),
       clockOffset,
@@ -1025,45 +922,8 @@ export function createSandbox(options = {}) {
       return;
     }
 
-    // The Graph API.
-    const graph = /^\/(v\d+\.\d+)\/(.+)$/.exec(path);
-    if (graph) {
-      if (!/^Bearer \S+/.test(req.headers.authorization ?? "")) {
-        const e = graphError(401, 190, "Invalid OAuth access token - Cannot parse access token");
-        return send(res, e.status, e.json);
-      }
-      const parts = graph[2].split("/");
-      if (method === "POST" && parts.length === 2 && parts[1] === "messages") {
-        let body;
-        try {
-          body = await jsonBody(req);
-        } catch {
-          const e = graphError(400, 100, "(#100) The request body is not valid JSON.");
-          return send(res, e.status, e.json);
-        }
-        if (faults.graph !== "none" && chance(faults.graphRate)) {
-          const f = REQUEST_ERRORS[faults.graph];
-          const e = graphError(f.status, f.code, f.message, f.details);
-          return send(res, e.status, e.json);
-        }
-        const out = businessSends(parts[0], body, graph[1]);
-        return send(res, out.status, out.json);
-      }
-      if (parts.length === 2 && parts[1] === "subscribed_apps") {
-        if (method === "GET") return send(res, 200, { data: [{ whatsapp_business_api_data: { id: "300000000000001", name: "wa-cloud-simulator", link: "http://localhost/" } }] });
-        if (method === "POST") return send(res, 200, { success: true });
-      }
-      if (method === "GET" && parts.length === 1 && /^\d+$/.test(parts[0])) {
-        const found = getMedia(parts[0]);
-        if (!found || cfg.now() - found.at > LIMITS.inboundMediaDays * 86_400_000) {
-          const e = graphError(400, 100, `Unsupported get request. Object with ID '${parts[0]}' does not exist.`);
-          return send(res, e.status, e.json);
-        }
-        return send(res, 200, { url: `http://${req.headers.host}/media/${found.id}?until=${cfg.now() + LIMITS.mediaUrlSeconds * 1000}`, mime_type: found.mime, sha256: found.sha256, file_size: found.bytes.length, id: found.id, messaging_product: "whatsapp" });
-      }
-      const e = graphError(400, 100, `wa-cloud-simulator does not support ${method} ${path}.`);
-      return send(res, e.status, e.json);
-    }
+    // The API of the provider, for the app under test.
+    if (await provider.handle(ctx, { req, res, url, path, method })) return;
 
     // The control API, for the interface and for scripts. A page of a different site in the browser must
     // not use it: the request must name this computer as the host, and a browser must send it from this page.
@@ -1171,10 +1031,24 @@ export function createSandbox(options = {}) {
     });
   });
 
+  /** What a provider can use of the core. */
+  const ctx = {
+    cfg, faults, digits, seconds, now: () => cfg.now(), random: () => cfg.random(),
+    nextSeq: () => { state.seq += 1; return state.seq; },
+    contact: (waId) => state.contacts[digits(waId)] ?? null,
+    contacts: () => Object.values(state.contacts),
+    getMedia, addMedia, pricingOf, newRecord, requestFault, businessReads, businessReacts, businessMessage, setTyping, changed,
+    readBody, jsonBody, send,
+  };
+
   const self = {
-    server, config: cfg, snapshot, onChange, waitFor,
+    server, config: cfg, snapshot, onChange, waitFor, provider,
+    /** The lines of the start text that say how the app under test connects: a list of [label, value]. */
+    lines: (port) => provider.lines(ctx, port),
     addContact, addContacts, removeContact, setContact, contact: (waId) => state.contacts[digits(waId)] ?? null,
-    contactSends, contactReads, contactDeletes, addMedia, closeWindow, businessSends, reset,
+    contactSends, contactReads, contactDeletes, addMedia, closeWindow, reset,
+    /** One send request in the Meta format. Only for a provider with that format. */
+    businessSends: (phoneNumberId, body, version) => provider.send(ctx, phoneNumberId, body, version),
     advanceClock, resetClock, setAutosave, setNames, flush: writeNow, setFaults, setPrices, setAuto, setAutoMany, startRecording, stopRecording,
     replay: (session, options) => replay(self, session, options),
   };
