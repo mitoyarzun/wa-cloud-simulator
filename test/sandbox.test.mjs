@@ -307,3 +307,12 @@ test("a token protects the control API, and the Graph API stays open for the app
   assert.equal(open.sandbox.snapshot().config.token, false);
   await open.stop();
 });
+
+test("the change log has a section for the version of the package, as its newest section", async () => {
+  const { readFileSync } = await import("node:fs");
+  const root = new URL("../", import.meta.url);
+  const { version } = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
+  const sections = [...readFileSync(new URL("CHANGELOG.md", root), "utf8").matchAll(/^## (\S+) \(\d{4}-\d{2}-\d{2}\)$/gm)];
+  assert.ok(sections.length > 0, "CHANGELOG.md has no section of the form: ## 1.2.3 (2026-01-31)");
+  assert.equal(sections[0][1], version, `Add a section for ${version} at the top of CHANGELOG.md.`);
+});

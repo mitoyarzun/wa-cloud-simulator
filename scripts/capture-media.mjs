@@ -9,12 +9,15 @@
 //     --app-secret "demo-secret" --no-autosave
 //   PLAYWRIGHT="/path/to/node_modules/playwright/index.mjs" node scripts/capture-media.mjs "http://localhost:8891"
 //
+// A second word makes only one part: pictures, wall or video.
+//
 // CHROMIUM sets the browser program when the browser of that Playwright is not installed.
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { connect } from "../src/client.mjs";
 
 const BASE = process.argv[2];
 if (!BASE) {
@@ -63,7 +66,7 @@ async function addPeople(page, people, typeDelay = 0) {
 
 // ---- Pictures ----
 
-if (only !== "video") {
+if (only === "all" || only === "pictures") {
   await api("/api/reset");
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: "light" });
   const page = await context.newPage();
@@ -119,9 +122,46 @@ if (only !== "video") {
   await context.close();
 }
 
+// ---- A large screen with many contacts ----
+
+if (only === "all" || only === "wall") {
+  await api("/api/reset");
+  const wa = connect({ url: BASE });
+  const FIRST = ["Alice", "Ben", "Chloe", "Daniel", "Emma", "Frank", "Grace", "Henry", "Isla", "Jack", "Kate", "Liam", "Mia", "Noah", "Olivia", "Paul", "Quinn", "Ruby", "Sam", "Tessa", "Umar", "Vera", "Will", "Zoe"];
+  const LAST = ["Carter", "Stone", "Reed", "Evans", "Brooks", "Hayes", "Lane", "Ford", "Wells", "Price", "Dunn", "Shaw"];
+  const AREAS = ["415", "212", "206", "312", "617", "303"];
+  const OPEN = ["Hi, do you have a table for tonight?", "hello", "Good morning", "Are you open on Sunday?", "Hi! Is the terrace open?", "Can I see the menu?"];
+  // Each contact takes one of these ways through the bot, so that the windows differ.
+  const WAYS = [
+    async (who) => { await wa.tap(who, "Book a table"); await wa.tap(who, "4 people"); },
+    async (who) => { await wa.tap(who, "Opening hours"); },
+    async (who) => { await wa.tap(who, "See the menu"); },
+    async (who) => { await wa.tap(who, "Book a table"); await wa.tap(who, "2 people"); },
+    async (who) => { await wa.sendLocation(who, 37.8083, -122.4156); },
+    async (who) => { await wa.tap(who, "Book a table"); await wa.tap(who, "6 people"); await wa.send(who, "Thank you!"); },
+    async () => {},
+  ];
+  const numbers = FIRST.map((_, i) => `1${AREAS[i % AREAS.length]}55501${String(i + 1).padStart(2, "0")}`);
+  for (const [i, first] of FIRST.entries()) await api("/api/contacts", { name: `${first} ${LAST[i % LAST.length]}`, waId: numbers[i] });
+  await Promise.all(numbers.map(async (number, i) => {
+    await wa.send(number, OPEN[i % OPEN.length]);
+    await WAYS[i % WAYS.length](number);
+  }));
+  const context = await browser.newContext({ viewport: { width: 2560, height: 1510 }, colorScheme: "light" });
+  const page = await context.newPage();
+  await page.goto(BASE);
+  await page.locator("#chips .chip").nth(FIRST.length - 1).waitFor();
+  await page.locator("#b-openall").click();
+  await page.locator("#b-tile").click();
+  await page.locator("article.win").nth(FIRST.length - 1).waitFor();
+  await sleep(1200);
+  await page.screenshot({ path: join(OUT, "wall.png") });
+  await context.close();
+}
+
 // ---- Video ----
 
-if (only !== "pictures") {
+if (only === "all" || only === "video") {
   await api("/api/reset");
   const size = { width: 1280, height: 720 };
   const tmp = join(OUT, "tmp");

@@ -35,6 +35,7 @@
     "src",
     "docs",
     "examples",
+    "CHANGELOG.md",
     "!docs/media"
   ],
   "engines": {

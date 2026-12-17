@@ -63,6 +63,10 @@ The page has light and dark colors.
 
 ![The same desk in dark colors](docs/media/dark.png)
 
+A large screen with 24 contacts:
+
+![Twenty-four chat windows on a grid of three rows](docs/media/wall.png)
+
 ## What it does
 
 - **Contacts.** Add one, or many with random or given names. Each contact has a number and a chat.
@@ -377,6 +381,8 @@ Patches are welcome. Open an issue or a pull request at
 
 - Run `npm test` before a pull request. Add a test for each change of behavior.
 - Add no runtime dependency. The sandbox runs with Node only.
+- Add a line to [CHANGELOG.md](CHANGELOG.md) for each change that a user can see. A new version number
+  needs its own section there; a test checks it.
 - For a change of a payload, give the address of the Meta page that shows it, and update `docs/COVERAGE.md`.
 - A capture from the real API that does not agree with the sandbox is a very useful report. Remove the phone
   numbers and the tokens first.
