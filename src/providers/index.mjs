@@ -1,10 +1,15 @@
 // The providers that the sandbox can stand in for. Each one is the wire format between the app under test
 // and the sandbox: the requests of the app, the webhooks to it, the errors and the signature.
 
+import { dialog360Provider } from "./dialog360.mjs";
+import { kapsoProvider } from "./kapso.mjs";
 import { metaProvider } from "./meta.mjs";
 
 export const PROVIDERS = {
   meta: () => metaProvider(),
+  "360dialog": () => dialog360Provider(),
+  kapso: () => kapsoProvider("kapso"),
+  "kapso-meta": () => kapsoProvider("meta"),
 };
 
 export const DEFAULT_PROVIDER = "meta";

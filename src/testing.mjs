@@ -103,6 +103,8 @@ export async function startSandbox(options = {}) {
   return {
     sandbox,
     graphBase,
+    /** The address of the sandbox, for an app that uses a provider that is not Meta. The same value as graphBase. */
+    base: graphBase,
     phoneNumberId: sandbox.config.phoneNumberId,
     contact,
     /** Many contacts with random names. */

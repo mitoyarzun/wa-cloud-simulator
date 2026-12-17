@@ -27,18 +27,87 @@ export function graphError(status, code, message, details) {
 
 const MEDIA_TYPES = ["image", "video", "audio", "document"];
 
+/** The outer part of a webhook in the Meta format. */
+export function envelope(ctx, value) {
+  const { cfg } = ctx;
+  return {
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        id: cfg.businessAccountId,
+        changes: [
+          {
+            value: {
+              messaging_product: "whatsapp",
+              metadata: { display_phone_number: cfg.displayNumber, phone_number_id: cfg.phoneNumberId },
+              ...value,
+            },
+            field: "messages",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * A message of a contact in the Meta format. `e`: { id, contact, type, text, button, file, caption, filename,
+ * voice, target, emoji, location, kind, quoted }.
+ */
+export function messageWire(ctx, e) {
+  const { cfg } = ctx;
+  const wire = { from: e.contact.waId, id: e.id, timestamp: ctx.seconds(), type: e.type };
+  if (e.type === "text") {
+    wire.text = { body: e.text };
+  } else if (e.type === "button") {
+    wire.type = "interactive";
+    wire.interactive = { type: "button_reply", button_reply: { id: e.button.id, title: e.button.title } };
+    if (e.button.contextId) wire.context = { from: cfg.displayNumber, id: e.button.contextId };
+  } else if (MEDIA_TYPES.includes(e.type)) {
+    const part = { mime_type: e.file.mime, sha256: e.file.sha256, id: e.file.id };
+    if (e.caption) part.caption = e.caption;
+    if (e.type === "document" && e.filename) part.filename = e.filename;
+    if (e.type === "audio" && e.voice) part.voice = true;
+    wire[e.type] = part;
+  } else if (e.type === "reaction") {
+    wire.reaction = { message_id: e.target.id, ...(e.emoji ? { emoji: e.emoji } : {}) };
+  } else if (e.type === "location") {
+    wire.location = e.location;
+  } else if (e.type === "unsupported") {
+    wire.errors = [{ code: UNSUPPORTED.code, title: UNSUPPORTED.title, message: UNSUPPORTED.title, error_data: { details: UNSUPPORTED.details } }];
+    wire.unsupported = { type: e.kind };
+  }
+  if (e.quoted) wire.context = { from: cfg.displayNumber, id: e.quoted.id };
+  return wire;
+}
+
+/** A status of a message of the business in the Meta format. `reason`: the kind of failure. `bare`: no price part. */
+export function statusWire(ctx, { record, contact, status, reason, bare }) {
+  return {
+    id: record.id,
+    status,
+    timestamp: ctx.seconds(),
+    recipient_id: contact.waId,
+    ...(bare ? {} : status === "failed" ? { errors: [statusError(reason)] } : status === "read" ? {} : { pricing: ctx.pricingOf(record) }),
+  };
+}
+
 /**
  * `options`:
  * - name, label: the key and the name of the provider.
- * - route(path): the parts of a request path of this provider, `{ version, parts }`, or null when the path
+ * - route(path, ctx): the parts of a request path of this provider, `{ version, parts }`, or null when the path
  *   is not of this provider. `parts` is the path after the version, for example ["<phone number id>", "messages"].
  * - authorized(req): true when the request has the key of the app in the form of this provider.
  * - unauthorized(): the answer `{ status, json }` to a request with no key.
- * - signed: false sends the webhooks with no X-Hub-Signature-256 header.
- * - webhookHeaders(ctx): more headers for each webhook.
- * - mediaUrl(ctx, req, file, until): the address that `GET /<media id>` gives.
+ * - sign(ctx, body, extra): the headers that sign a webhook. Default: X-Hub-Signature-256 with the app secret.
+ * - mediaFields(ctx, req, file, until): the address part of the answer of `GET /<media id>`: `{ url, ... }`.
+ * - closedWindow(ctx): the answer `{ status, json }` to a message outside of the window, for a provider that
+ *   refuses the request itself. Meta accepts the request and sends a failed status later.
+ * - unsupported(method, path): the answer to a request that the sandbox does not know.
+ * - onSent(ctx, record, body): runs after each accepted message.
  * - routes(ctx, http): more routes. Gives true when it answered.
  * - lines(ctx, port): the lines of the start text that say how the app connects.
+ * - overrides: functions that replace those of the provider object, for example `inbound`, `status`, `request`.
  */
 export function metaProvider(options = {}) {
   const route = options.route ?? ((path) => {
@@ -47,29 +116,7 @@ export function metaProvider(options = {}) {
   });
   const authorized = options.authorized ?? ((req) => /^Bearer \S+/.test(req.headers.authorization ?? ""));
   const unauthorized = options.unauthorized ?? (() => graphError(401, 190, "Invalid OAuth access token - Cannot parse access token"));
-  const signed = options.signed !== false;
-
-  function envelope(ctx, value) {
-    const { cfg } = ctx;
-    return {
-      object: "whatsapp_business_account",
-      entry: [
-        {
-          id: cfg.businessAccountId,
-          changes: [
-            {
-              value: {
-                messaging_product: "whatsapp",
-                metadata: { display_phone_number: cfg.displayNumber, phone_number_id: cfg.phoneNumberId },
-                ...value,
-              },
-              field: "messages",
-            },
-          ],
-        },
-      ],
-    };
-  }
+  const sign = options.sign ?? ((ctx, body) => ({ "x-hub-signature-256": `sha256=${createHmac("sha256", ctx.cfg.appSecret).update(body).digest("hex")}` }));
   const from = (contact) => [{ profile: { name: contact.name }, wa_id: contact.waId }];
 
   /** One send request of the app: `POST /<phone number id>/messages`. Gives `{ status, json }`. */
@@ -154,7 +201,10 @@ export function metaProvider(options = {}) {
       return graphError(400, 100, "(#100) Invalid parameter", `wa-cloud-simulator does not support message type '${type}'.`);
     }
 
-    ctx.businessMessage({ to, record, kind, template: type === "template", quoteId: body.context?.message_id, warnings: lint(body), version });
+    const closed = options.closedWindow && type !== "template" && !ctx.windowOpen(to);
+    ctx.businessMessage({ to, record, kind, template: type === "template", quoteId: body.context?.message_id, warnings: lint(body), version, quiet: Boolean(closed) });
+    options.onSent?.(ctx, record, body);
+    if (closed) return options.closedWindow(ctx);
     return { status: 200, json: { messaging_product: "whatsapp", contacts: [{ input: String(body.to), wa_id: to }], messages: [{ id: record.id }] } };
   }
 
@@ -177,30 +227,7 @@ export function metaProvider(options = {}) {
      * voice, target, emoji, location, kind, quoted }.
      */
     inbound(ctx, e) {
-      const { cfg } = ctx;
-      const wire = { from: e.contact.waId, id: e.id, timestamp: ctx.seconds(), type: e.type };
-      if (e.type === "text") {
-        wire.text = { body: e.text };
-      } else if (e.type === "button") {
-        wire.type = "interactive";
-        wire.interactive = { type: "button_reply", button_reply: { id: e.button.id, title: e.button.title } };
-        if (e.button.contextId) wire.context = { from: cfg.displayNumber, id: e.button.contextId };
-      } else if (MEDIA_TYPES.includes(e.type)) {
-        const part = { mime_type: e.file.mime, sha256: e.file.sha256, id: e.file.id };
-        if (e.caption) part.caption = e.caption;
-        if (e.type === "document" && e.filename) part.filename = e.filename;
-        if (e.type === "audio" && e.voice) part.voice = true;
-        wire[e.type] = part;
-      } else if (e.type === "reaction") {
-        wire.reaction = { message_id: e.target.id, ...(e.emoji ? { emoji: e.emoji } : {}) };
-      } else if (e.type === "location") {
-        wire.location = e.location;
-      } else if (e.type === "unsupported") {
-        wire.errors = [{ code: UNSUPPORTED.code, title: UNSUPPORTED.title, message: UNSUPPORTED.title, error_data: { details: UNSUPPORTED.details } }];
-        wire.unsupported = { type: e.kind };
-      }
-      if (e.quoted) wire.context = { from: cfg.displayNumber, id: e.quoted.id };
-      return envelope(ctx, { contacts: from(e.contact), messages: [wire] });
+      return envelope(ctx, { contacts: from(e.contact), messages: [messageWire(ctx, e)] });
     },
 
     /** The webhook for a message that the contact deleted for all. */
@@ -211,25 +238,13 @@ export function metaProvider(options = {}) {
 
     /** The webhook for a status of a message of the business. `reason`: the kind of failure. `bare`: no price part. */
     status(ctx, { record, contact, status, reason, bare }) {
-      return envelope(ctx, {
-        statuses: [
-          {
-            id: record.id,
-            status,
-            timestamp: ctx.seconds(),
-            recipient_id: contact.waId,
-            ...(bare ? {} : status === "failed" ? { errors: [statusError(reason)] } : status === "read" ? {} : { pricing: ctx.pricingOf(record) }),
-          },
-        ],
-      });
+      return envelope(ctx, { statuses: [statusWire(ctx, { record, contact, status, reason, bare })] });
     },
 
     /** The HTTP request that carries one webhook. */
-    request(ctx, kind, payload) {
+    request(ctx, kind, payload, extra) {
       const body = JSON.stringify(payload);
-      const headers = { "content-type": "application/json", "user-agent": "wa-cloud-simulator", ...(options.webhookHeaders?.(ctx) ?? {}) };
-      if (signed) headers["x-hub-signature-256"] = `sha256=${createHmac("sha256", ctx.cfg.appSecret).update(body).digest("hex")}`;
-      return { url: ctx.cfg.webhookUrl, headers, body };
+      return { url: ctx.cfg.webhookUrl, headers: { "content-type": "application/json", "user-agent": "wa-cloud-simulator", ...ctx.cfg.webhookHeaders, ...sign(ctx, body, extra, kind) }, body };
     },
 
     /** Meta accepts only the status 200 as a success. */
@@ -239,7 +254,7 @@ export function metaProvider(options = {}) {
     async handle(ctx, http) {
       const { req, res, method, path } = http;
       if (await options.routes?.(ctx, http)) return true;
-      const found = route(path);
+      const found = route(path, ctx, req);
       if (!found) return false;
       const reply = (out) => { ctx.send(res, out.status, out.json); return true; };
       if (!authorized(req)) return reply(unauthorized());
@@ -268,10 +283,10 @@ export function metaProvider(options = {}) {
           return reply(graphError(400, 100, `Unsupported get request. Object with ID '${parts[0]}' does not exist.`));
         }
         const until = ctx.now() + LIMITS.mediaUrlSeconds * 1000;
-        const url = options.mediaUrl?.(ctx, req, file, until) ?? `http://${req.headers.host}/media/${file.id}?until=${until}`;
-        return reply({ status: 200, json: { url, mime_type: file.mime, sha256: file.sha256, file_size: file.bytes.length, id: file.id, messaging_product: "whatsapp" } });
+        const address = options.mediaFields?.(ctx, req, file, until) ?? { url: `http://${req.headers.host}/media/${file.id}?until=${until}` };
+        return reply({ status: 200, json: { mime_type: file.mime, sha256: file.sha256, file_size: file.bytes.length, id: file.id, messaging_product: "whatsapp", ...address } });
       }
-      return reply(graphError(400, 100, `wa-cloud-simulator does not support ${method} ${path}.`));
+      return reply(options.unsupported?.(method, path) ?? graphError(400, 100, `wa-cloud-simulator does not support ${method} ${path}.`));
     },
 
     /** The lines of the start text that say how the app connects. */
@@ -281,5 +296,6 @@ export function metaProvider(options = {}) {
       ["Signature", ctx.cfg.appSecret ? "on" : "OFF: set --app-secret to the app secret of your app"],
       ["Business line", `+${ctx.cfg.displayNumber} (phone number id ${ctx.cfg.phoneNumberId})`],
     ]),
+    ...options.overrides,
   };
 }

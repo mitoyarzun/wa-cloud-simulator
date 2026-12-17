@@ -6,7 +6,7 @@
 // prove agreement with Meta.
 
 import { createServer } from "node:http";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,6 +87,8 @@ export function createSandbox(options = {}) {
     names: nameSet(options.names),
     token: String(options.token ?? ""),
     retryDelays: Array.isArray(options.retryDelays) ? options.retryDelays.map(Number) : [0, 3000, 12000],
+    /** More headers for each webhook. Some providers let the app set them. */
+    webhookHeaders: {},
     realNow: options.now ?? (() => Date.now()),
     random: options.random ?? Math.random,
     fetch: options.fetch ?? ((...args) => globalThis.fetch(...args)),
@@ -334,7 +336,9 @@ export function createSandbox(options = {}) {
    * One webhook, with the faults that are on: a pause, a second copy, new tries after a failure.
    * `extra` goes to the provider with the payload: the contact and the message that the webhook is about.
    */
-  async function deliver(kind, payload, extra = {}) {
+  async function deliver(kind, payload, given = {}) {
+    // One id for the webhook and for each copy and new try of it.
+    const extra = { ...given, deliveryId: randomUUID() };
     if (faults.delayMs > 0) await sleep(faults.delayMs);
     const entry = await post(kind, payload, faults.delayMs > 0 ? "late" : null, extra);
     if (entry.error && faults.retry) {
@@ -756,9 +760,10 @@ export function createSandbox(options = {}) {
   /**
    * The business sends `record` to the number `to`. The provider made the record from a request of the app.
    * `kind`: the counter of the contact. `template`: true passes outside of the window.
+   * `quiet`: no status webhook for a failure, for a provider that refuses the request itself.
    * Gives `{ contact, record, outcome }`. The outcome is "ok", "lost" or "outside". The statuses go out later.
    */
-  function businessMessage({ to, record, kind = "text", template = false, quoteId, warnings, version }) {
+  function businessMessage({ to, record, kind = "text", template = false, quoteId, warnings, version, quiet = false }) {
     // Meta accepts a message to a number that has no chat with the business. The sandbox makes
     // that contact, so that a template to a new number is visible.
     const contact = state.contacts[to] ?? addContact({ waId: to, name: `+${to}` });
@@ -791,7 +796,7 @@ export function createSandbox(options = {}) {
     // The statuses go out after the answer to the send request.
     setImmediate(async () => {
       if (lost || outside) {
-        await emitStatus(record, contact, "failed", { reason: lost ? "undeliverable" : "outsideWindow" });
+        if (!quiet) await emitStatus(record, contact, "failed", { reason: lost ? "undeliverable" : "outsideWindow" });
         return;
       }
       const order = faults.shuffleStatuses ? ["delivered", "sent"] : ["sent", "delivered"];
@@ -902,6 +907,9 @@ export function createSandbox(options = {}) {
       return;
     }
 
+    // The API of the provider, for the app under test.
+    if (await provider.handle(ctx, { req, res, url, path, method })) return;
+
     // A chat link, in the form of wa.me: /<number>?text=<text>. It opens the interface with the text filled in.
     const chat = /^\/(\d{5,15})$/.exec(path);
     if (method === "GET" && chat) {
@@ -921,9 +929,6 @@ export function createSandbox(options = {}) {
       res.end(found.bytes);
       return;
     }
-
-    // The API of the provider, for the app under test.
-    if (await provider.handle(ctx, { req, res, url, path, method })) return;
 
     // The control API, for the interface and for scripts. A page of a different site in the browser must
     // not use it: the request must name this computer as the host, and a browser must send it from this page.
@@ -1037,6 +1042,10 @@ export function createSandbox(options = {}) {
     nextSeq: () => { state.seq += 1; return state.seq; },
     contact: (waId) => state.contacts[digits(waId)] ?? null,
     contacts: () => Object.values(state.contacts),
+    /** True when a message that is not a template can go to this number now. */
+    windowOpen: (waId) => { const contact = state.contacts[digits(waId)]; return Boolean(contact) && windowOpen(contact); },
+    /** The address of this sandbox, for an address in a webhook. */
+    origin: () => `http://localhost:${server.address()?.port ?? 8790}`,
     getMedia, addMedia, pricingOf, newRecord, requestFault, businessReads, businessReacts, businessMessage, setTyping, changed,
     readBody, jsonBody, send,
   };
