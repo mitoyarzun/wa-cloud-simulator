@@ -269,6 +269,17 @@ npm test
 `scripts/capture-media.mjs` makes the files in `docs/media` again after a change of the page. It needs Playwright
 and ffmpeg, which are not dependencies of the package. The top of the script has the commands.
 
+## Contributions
+
+Patches are welcome. Open an issue or a pull request at
+[github.com/mitoyarzun/wa-cloud-simulator](https://github.com/mitoyarzun/wa-cloud-simulator).
+
+- Run `npm test` before a pull request. Add a test for each change of behaviour.
+- Add no runtime dependency. The sandbox runs with Node only.
+- For a change of a payload, give the address of the Meta page that shows it, and update `docs/COVERAGE.md`.
+- A capture from the real API that does not agree with the sandbox is a very useful report. Remove the phone
+  numbers and the tokens first.
+
 ## Licence
 
 MIT.
