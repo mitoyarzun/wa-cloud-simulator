@@ -228,7 +228,7 @@ The page of that sandbox is at the same address as always, so you can watch the 
 | `add_contact` | Adds a contact |
 | `send_message` | The contact writes a text. The result has the answer of your bot |
 | `tap_button` | The contact taps a reply button. The result has the answer |
-| `send_media` | The contact sends a file of this computer, or a picture of one pixel |
+| `send_media` | The contact sends a file, or a picture of one pixel. Only a file in the folder where the server started (or in `WACS_MEDIA_ROOT`), and only a picture, video, audio, PDF or text file: a text in a chat can tell an agent to send a private file |
 | `get_chat` | The messages of one chat |
 | `wait_for_message` | Waits for a later message of your bot, such as a reminder |
 | `list_webhooks` | The last webhooks and the answers of your bot |
@@ -248,14 +248,17 @@ port, in a dev container, or on a shared CI runner. Each program that can call t
 bot get a signed webhook from each number.
 
 ```sh
-npx wa-cloud-simulator --token "a long random text" --webhook-url "..." --app-secret "..."
+WACS_TOKEN="a long random text" npx wa-cloud-simulator --webhook-url "..." --app-secret "..."
 ```
 
 - The control API then needs the header `authorization: Bearer <token>`.
-- The page needs the address that the sandbox prints at its start. It ends with `?token=...` and gives the
-  browser a cookie.
-- The command line and the MCP server read `--token` or `WACS_TOKEN`.
+- The page needs the address that the sandbox prints at its start. It ends with `#token=...`. The page keeps
+  the token for that tab only, so each new tab needs that address again.
+- The command line and the MCP server read `WACS_TOKEN` or `--token`. Prefer the variable: other users of
+  the computer can see the options of a command.
 - The Graph API side stays as it is: your bot sends its own access token, and the sandbox accepts each one.
+  A person who can reach the port can thus still write into a chat as the business.
+- The media files at `/media/<id>` have no token check. Their protection is the random id.
 
 ## Record and replay
 

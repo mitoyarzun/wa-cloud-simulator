@@ -429,8 +429,16 @@ function iconButton(name, label, cls) {
   b.append(icon(name));
   return b;
 }
+// The token of a sandbox that has one arrives as /#token=<token>. The page keeps it for this tab only,
+// and sends it as a header. A different port of this computer does not get it.
+const givenToken = /^#token=(.*)$/.exec(location.hash);
+if (givenToken) {
+  sessionStorage.setItem("wacs-token", decodeURIComponent(givenToken[1]));
+  history.replaceState(null, "", location.pathname);
+}
+const auth = () => { const t = sessionStorage.getItem("wacs-token"); return t ? { authorization: `Bearer ${t}` } : {}; };
 async function api(method, path, body, raw) {
-  const res = await fetch(path, { method, headers: raw ? { "content-type": raw } : body ? { "content-type": "application/json" } : {}, body: raw ? body : body ? JSON.stringify(body) : undefined });
+  const res = await fetch(path, { method, headers: { ...auth(), ...(raw ? { "content-type": raw } : body ? { "content-type": "application/json" } : {}) }, body: raw ? body : body ? JSON.stringify(body) : undefined });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error || res.statusText);
   return json;
@@ -1490,7 +1498,7 @@ function fakeVoice() {
 const filled = /^#text=(.*)$/.exec(location.hash);
 if (filled) {
   pendingText = decodeURIComponent(filled[1]);
-  history.replaceState(null, "", "/");
+  history.replaceState(null, "", location.pathname);
   if (pendingText) {
     $("pending").textContent = `Chat link: “${pendingText}”. Select a contact to write it.`;
     $("pending").hidden = false;
@@ -1516,7 +1524,22 @@ applyTheme();
 
 setMode(layout.mode);
 document.addEventListener("visibilitychange", () => { if (state) sync(); });
-new EventSource("/api/events").onmessage = () => load().catch(fail);
+// One event after each change of the sandbox. fetch is used, not EventSource, because EventSource sends no header.
+(async () => {
+  for (;;) {
+    try {
+      const res = await fetch("/api/events", { headers: auth() });
+      if (res.ok) {
+        const reader = res.body.getReader();
+        while (!(await reader.read()).done) load().catch(fail);
+      }
+    } catch {
+      // The sandbox stopped. Try again.
+    }
+    await new Promise((resolve) => { setTimeout(resolve, 2000); });
+    load().catch(fail);
+  }
+})();
 </script>
 </body>
 </html>

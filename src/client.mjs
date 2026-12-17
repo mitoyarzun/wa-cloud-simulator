@@ -4,8 +4,8 @@
 //   const wa = connect({ url: "http://localhost:8790" });
 //   const { replies } = await wa.send("Alice", "hi");
 
-import { readFileSync } from "node:fs";
-import { basename, extname } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, extname, relative, isAbsolute } from "node:path";
 import { shapeOf } from "./session.mjs";
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -13,6 +13,32 @@ const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const MIME = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".pdf": "application/pdf", ".txt": "text/plain" };
 /** A PNG of one pixel, for a picture message with no file. */
 const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
+
+const MAX_FILE = 100 * 1024 * 1024;
+
+/**
+ * Reads a file to send as a contact. It must be a normal file of 100 MB at most.
+ * `root`: the file must be in this folder, and its kind must be a known one. The MCP server sets it,
+ * because a text in a chat can tell a coding agent to send a private file.
+ */
+function readMedia(path, root) {
+  let real, info;
+  try {
+    real = realpathSync(path);
+    info = statSync(real);
+  } catch {
+    throw new SandboxError(`The file ${path} is not there, or this program cannot read it.`);
+  }
+  if (!info.isFile()) throw new SandboxError(`${path} is not a normal file.`);
+  if (info.size > MAX_FILE) throw new SandboxError(`${path} is larger than 100 MB.`);
+  const mime = MIME[extname(real).toLowerCase()];
+  if (root !== undefined) {
+    const inside = relative(realpathSync(root), real);
+    if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) throw new SandboxError(`${path} is not in the folder ${root}. This tool sends only files of that folder. Set WACS_MEDIA_ROOT to permit a different folder.`);
+    if (!mime) throw new SandboxError(`This tool sends only these kinds of file: ${Object.keys(MIME).join(" ")}.`);
+  }
+  return { bytes: readFileSync(real), mime: mime ?? "application/octet-stream", filename: basename(real) };
+}
 
 /** An error that the caller can show as it is: the sandbox is not there, a contact is not there, and so on. */
 export class SandboxError extends Error {}
@@ -189,18 +215,9 @@ export function connect(options = {}) {
       }, wait),
 
     /** The contact sends a file of this computer, or a picture of one pixel when there is no path. */
-    sendMedia: (who, { path, caption = "", kind } = {}, wait) =>
+    sendMedia: (who, { path, caption = "", kind, root } = {}, wait) =>
       turn(who, (c) => {
-        let bytes = PIXEL, mime = "image/png", filename = "pixel.png";
-        if (path) {
-          try {
-            bytes = readFileSync(path);
-          } catch {
-            throw new SandboxError(`The file ${path} is not there, or this program cannot read it.`);
-          }
-          mime = MIME[extname(path).toLowerCase()] ?? "application/octet-stream";
-          filename = basename(path);
-        }
+        const { bytes, mime, filename } = path ? readMedia(path, root) : { bytes: PIXEL, mime: "image/png", filename: "pixel.png" };
         const query = new URLSearchParams({ caption, filename, ...(kind ? { kind } : {}) });
         return api("POST", `/api/contacts/${c.waId}/media?${query}`, bytes, mime);
       }, wait),

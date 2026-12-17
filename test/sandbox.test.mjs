@@ -276,22 +276,25 @@ test("a random number of country code 1 is in the 555-01XX range, and a differen
   await t.stop();
 });
 
-test("a token protects the control API and the page, and the Graph API stays open for the app", async () => {
+test("a token protects the control API, and the Graph API stays open for the app", async () => {
   const t = await start({ token: "s3cret" });
   const get = (path, headers = {}) => fetch(`${t.base}${path}`, { headers, redirect: "manual" });
   assert.equal((await get("/api/state")).status, 401);
+  assert.equal((await get("/api/events")).status, 401);
   assert.equal((await get("/api/state", { authorization: "Bearer wrong" })).status, 401);
   assert.equal((await get("/api/state", { authorization: "Bearer s3cret" })).status, 200);
-  assert.equal((await get("/")).status, 401);
-  assert.equal((await get("/?token=wrong")).status, 401);
-  const login = await get("/?token=s3cret");
-  assert.equal(login.status, 302);
-  assert.equal(login.headers.get("location"), "/");
-  const cookie = login.headers.get("set-cookie");
-  assert.match(cookie, /^wacs_token=s3cret; HttpOnly; SameSite=Strict/);
-  assert.equal((await get("/", { cookie: "wacs_token=s3cret" })).status, 200);
-  assert.equal((await get("/api/state", { cookie: "wacs_token=s3cret" })).status, 200);
-  assert.equal((await get("/api/state", { cookie: "other=1; wacs_token=nope" })).status, 401);
+  // A cookie is not a way in: a browser sends a cookie of localhost to each port of localhost.
+  assert.equal((await get("/api/state", { cookie: "wacs_token=s3cret" })).status, 401);
+  // The page has no secret. It gets the token from its address and sends it as a header.
+  const page = await get("/");
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("set-cookie"), null);
+  const html = await page.text();
+  assert.match(html, /#token=/);
+  assert.match(html, /sessionStorage/);
+  assert.doesNotMatch(html, /EventSource\(/);
+  assert.doesNotMatch(html, /s3cret/);
+  assert.match(await (await get("/plain")).text(), /sessionStorage/);
   // The state says that a token is set, and does not give it.
   assert.equal(t.sandbox.snapshot().config.token, true);
   // The app under test does not know the token of the sandbox.

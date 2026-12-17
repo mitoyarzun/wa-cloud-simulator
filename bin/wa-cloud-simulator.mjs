@@ -33,7 +33,8 @@ Usage: wa-cloud-simulator [options]
   --names <set>           Names of the random contacts: en or es. Default en. (WACS_NAMES)
   --token <text>          A secret for the control API and the page. Default: none, which is correct
                           when only you can reach the port. Set it on a shared computer and
-                          with a forwarded port.                         (WACS_TOKEN)
+                          with a forwarded port. Prefer the variable: other users of the
+                          computer can see the options of a command.     (WACS_TOKEN)
   --data <file>           File of the autosave. Default: ~/.wa-cloud-simulator/port-<port>.json. (WACS_DATA)
   --autosave / --no-autosave  Save each change to that file, or do not. Default: as the checkbox
                           of the page was at the last run. The first run does not save.
@@ -74,10 +75,18 @@ if (mcp) {
     process.exit(0);
   }
 }
+/** The value of an option, as `--flag value` or `--flag=value`, or the environment variable. */
 function option(flag, env) {
+  const joined = args.find((arg) => arg.startsWith(`${flag}=`));
+  if (joined !== undefined) return joined.slice(flag.length + 1);
   const i = args.indexOf(flag);
-  if (i >= 0 && args[i + 1] !== undefined) return args[i + 1];
-  return process.env[env];
+  if (i < 0) return process.env[env];
+  // A missing value must not pass in silence: "--token" with no value would start a sandbox with no token.
+  if (args[i + 1] === undefined || args[i + 1].startsWith("--")) {
+    process.stderr.write(`The option ${flag} needs a value.\n`);
+    process.exit(2);
+  }
+  return args[i + 1];
 }
 
 const port = Number(option("--port", "WACS_PORT") ?? 8790);
@@ -121,8 +130,8 @@ const sandbox = createSandbox({
   autosave: args.includes("--no-autosave") || args[0] === "replay" || demo ? false : args.includes("--autosave") ? true : option("--data", "WACS_DATA") !== undefined ? undefined : fromFile(),
 });
 
-/** The address of the page. With a token, the address gives the cookie to the browser one time. */
-const pageUrl = () => `http://localhost:${port}${sandbox.config.token ? `/?token=${encodeURIComponent(sandbox.config.token)}` : ""}`;
+/** The address of the page. With a token, the address gives the token to the page of that tab. */
+const pageUrl = () => `http://localhost:${port}${sandbox.config.token ? `/#token=${encodeURIComponent(sandbox.config.token)}` : ""}`;
 
 if (args[0] === "replay") {
   if (!args[1]) {

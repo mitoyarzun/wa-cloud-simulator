@@ -1,10 +1,12 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect, SandboxError } from "../src/client.mjs";
-import { parse, run, target } from "../src/cli.mjs";
+import { parse, plain, run, target } from "../src/cli.mjs";
 import { TOOLS, createMcp } from "../src/mcp.mjs";
 import { GRAPH_VERSION } from "../src/meta.mjs";
 import { startSandbox } from "../src/testing.mjs";
@@ -310,4 +312,66 @@ test("the mcp command with no sandbox: the tool says how to start one, and --sta
   // The start text of the sandbox goes to the error stream, not to the output.
   assert.match(started.err, /wa-cloud-simulator is at http:\/\/localhost:/);
   assert.equal(started.out.split("\n").filter(Boolean).length, 2);
+});
+
+test("send_media of the MCP server sends only a test file of its folder", async () => {
+  const { client } = await withBot();
+  const mcp = createMcp({ client, version: "1.0.0" });
+  const dir = mkdtempSync(join(tmpdir(), "wacs-media-"));
+  const outside = mkdtempSync(join(tmpdir(), "wacs-secret-"));
+  mkdirSync(join(dir, "sub"));
+  writeFileSync(join(dir, "sub", "cake.png"), "png-bytes");
+  writeFileSync(join(dir, "notes.key"), "private");
+  writeFileSync(join(outside, "id.txt"), "private");
+  symlinkSync(join(outside, "id.txt"), join(dir, "link.txt"));
+  const before = process.env.WACS_MEDIA_ROOT;
+  process.env.WACS_MEDIA_ROOT = dir;
+  try {
+    const send = async (path) => (await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_media", arguments: { contact: "alice", path, caption: "cake", wait_ms: 1500 } } })).result;
+    await client.add({ name: "Alice" });
+    const ok = await send(join(dir, "sub", "cake.png"));
+    assert.equal(ok.isError, false);
+    assert.equal(ok.structuredContent.replies[0].text, "Got a picture: cake");
+    assert.match((await send(join(outside, "id.txt"))).content[0].text, /is not in the folder/);
+    // A link in the folder to a file outside of it.
+    assert.match((await send(join(dir, "link.txt"))).content[0].text, /is not in the folder/);
+    assert.match((await send(join(dir, "sub", "..", "..", "x.png"))).content[0].text, /is not there/);
+    assert.match((await send(join(dir, "notes.key"))).content[0].text, /only these kinds of file/);
+    assert.match((await send(dir)).content[0].text, /is not a normal file/);
+    assert.match((await send("/dev/zero")).content[0].text, /is not a normal file/);
+    // The command line of a person has no such limit of the folder, but a folder is still not a file.
+    assert.equal((await client.sendMedia("alice", { path: join(outside, "id.txt") }, { waitMs: 0 })).contact.name, "Alice");
+    await assert.rejects(client.sendMedia("alice", { path: dir }), /is not a normal file/);
+    // A name of the prototype is not an argument.
+    const proto = await mcp.handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "status", arguments: JSON.parse('{"__proto__": 1, "constructor": 2}') } });
+    assert.match(proto.result.content[0].text, /is not an argument of status/);
+  } finally {
+    if (before === undefined) delete process.env.WACS_MEDIA_ROOT; else process.env.WACS_MEDIA_ROOT = before;
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("the command line removes control characters of an app, and checks its options", async () => {
+  assert.equal(plain("ok\u001b]0;title\u0007 \u001b[31mred\nline\ttab"), "ok\uFFFD]0;title\uFFFD \uFFFD[31mred\nline\ttab");
+  const { wa } = await withBot();
+  await assert.rejects(run(["contacts", "--url", wa.graphBase, "--wait", "abc"], {}), /--wait needs a number of milliseconds/);
+
+  const bin = (args, env = {}) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, WACS_TOKEN: "", WACS_URL: "", ...env } });
+    let err = "", out = "";
+    child.stdout.on("data", (d) => { out += d; if (/wa-cloud-simulator is at/.test(out)) child.kill(); });
+    child.stderr.on("data", (d) => { err += d; });
+    child.on("close", (code) => resolve({ code, out, err }));
+  });
+  // A token with no value must not start a sandbox with no token.
+  assert.deepEqual(await bin(["--token"]), { code: 2, out: "", err: "The option --token needs a value.\n" });
+  assert.equal((await bin(["--token", "--no-autosave"])).code, 2);
+  assert.deepEqual(await bin(["sned", "alice", "hi"]), { code: 2, out: "", err: '"sned" is not a command. See --help.\n' });
+  const probe = await startSandbox();
+  const port = new URL(probe.graphBase).port;
+  await probe.stop();
+  const joined = await bin([`--port=${port}`, "--token=s3 cret", "--no-autosave"]);
+  assert.match(joined.out, new RegExp(`wa-cloud-simulator is at http://localhost:${port}/#token=s3%20cret\\n`));
+  assert.match(joined.out, /Token: {12}on/);
 });

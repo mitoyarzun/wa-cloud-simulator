@@ -95,7 +95,9 @@ export async function run(argv, env = process.env, deps = {}) {
   const { words, options } = parse(argv);
   const [command, ...rest] = words;
   const wa = (deps.connect ?? connect)(target(options, env));
-  const wait = { waitMs: options["no-wait"] ? 0 : Number(options.wait ?? 5000) };
+  const waitMs = Number(options.wait ?? 5000);
+  if (!(waitMs >= 0)) throw new SandboxError(`--wait needs a number of milliseconds. "${options.wait}" is not one.`);
+  const wait = { waitMs: options["no-wait"] ? 0 : waitMs };
   const need = (value, what) => {
     if (value === undefined || value === "") throw new SandboxError(`${command} needs ${what}. See --help.`);
     return value;
@@ -147,7 +149,7 @@ export async function run(argv, env = process.env, deps = {}) {
     }
     case "expect": {
       const want = need(rest.slice(1).join(" "), "a text");
-      const out = await wa.expect(need(rest[0], "a contact"), pattern(want), { waitMs: Number(options.wait ?? 5000) });
+      const out = await wa.expect(need(rest[0], "a contact"), pattern(want), { waitMs });
       if (out.found) return { code: 0, text: line(out.found), json: out };
       const chat = await wa.chat(out.contact.number);
       return { code: 1, text: `No message of the business to ${out.contact.name} has ${want}. The chat:\n${chat.messages.map(line).join("\n") || "(no message)"}`, json: { ...out, chat: chat.messages } };
@@ -185,17 +187,21 @@ export async function run(argv, env = process.env, deps = {}) {
   }
 }
 
+/** The text with no control characters, but with its line breaks and tabs. */
+export const plain = (text) => String(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "\uFFFD");
+
 /** Runs one command and writes the result. The process ends with the code of the command. */
 export async function main(argv) {
   const json = argv.includes("--json");
   try {
     const out = await run(argv);
-    process.stdout.write(`${json ? JSON.stringify(out.json, null, 2) : out.text}\n`);
+    // The text of an app can have control characters that change the terminal. JSON has them as escapes.
+    process.stdout.write(`${json ? JSON.stringify(out.json, null, 2) : plain(out.text)}\n`);
     process.exitCode = out.code;
   } catch (error) {
     if (!(error instanceof SandboxError)) throw error;
     if (json) process.stdout.write(`${JSON.stringify({ error: error.message }, null, 2)}\n`);
-    else process.stderr.write(`${error.message}\n`);
+    else process.stderr.write(`${plain(error.message)}\n`);
     process.exitCode = 2;
   }
 }

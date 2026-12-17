@@ -65,10 +65,10 @@ export const TOOLS = [
   {
     name: "send_media",
     title: "Send a file as a contact",
-    description: "The contact sends a picture, a video, an audio file or a document. `path` is a file of this computer. No `path`: a PNG picture of one pixel. The app gets a webhook with a media id and can download the bytes from the sandbox. The result has the answer of the app.",
+    description: "The contact sends a picture, a video, an audio file or a document. `path` is a file in the folder where this server started, of the kind png, jpg, webp, gif, mp4, mp3, ogg, wav, pdf or txt. No `path`: a PNG picture of one pixel. The app under test and the sandbox get the bytes of the file, so send only a file that is made for a test. The app gets a webhook with a media id and can download the bytes from the sandbox. The result has the answer of the app.",
     inputSchema: schema({ contact, path: { type: "string", description: "The absolute path of the file." }, caption: { type: "string" }, kind: { type: "string", enum: ["image", "video", "audio", "document"], description: "Default: from the kind of the file." }, wait_ms: waitMs }, ["contact"]),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    run: (wa, a) => wa.sendMedia(a.contact, { path: a.path, caption: a.caption, kind: a.kind }, { waitMs: a.wait_ms }),
+    run: (wa, a) => wa.sendMedia(a.contact, { path: a.path, caption: a.caption, kind: a.kind, root: process.env.WACS_MEDIA_ROOT || process.cwd() }, { waitMs: a.wait_ms }),
   },
   {
     name: "get_chat",
@@ -168,7 +168,7 @@ function check(tool, args) {
   const { properties, required } = tool.inputSchema;
   for (const key of required) if (args[key] === undefined || args[key] === null || args[key] === "") return `The argument "${key}" is necessary.`;
   for (const [key, value] of Object.entries(args)) {
-    const spec = properties[key];
+    const spec = Object.hasOwn(properties, key) ? properties[key] : undefined;
     if (!spec) return `"${key}" is not an argument of ${tool.name}. The arguments: ${Object.keys(properties).join(", ") || "none"}.`;
     if (value === undefined || value === null) continue;
     const kind = spec.type === "integer" ? "number" : spec.type;
