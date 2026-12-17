@@ -9,6 +9,7 @@ import { CLIENT_COMMANDS, CLIENT_HELP, main as clientMain, parse, target } from 
 import { connect } from "../src/client.mjs";
 import { serve } from "../src/mcp.mjs";
 import { createSandbox } from "../src/sandbox.mjs";
+import { providerOf } from "../src/providers/index.mjs";
 import { formatReport } from "../src/session.mjs";
 
 const HELP = `wa-cloud-simulator: a local stand-in for the WhatsApp Cloud API, with fake contacts.
@@ -23,8 +24,16 @@ Usage: wa-cloud-simulator [options]
                           and end with code 1 when a message of the business is different.
 
   --port <n>              Port of the sandbox. Default 8790.            (WACS_PORT)
+  --provider <name>       The provider to stand in for: meta, twilio, 360dialog, kapso,
+                          kapso-meta. Default meta. See the README.      (WACS_PROVIDER)
   --webhook-url <url>     Where your app gets its webhooks.              (WACS_WEBHOOK_URL)
-  --app-secret <text>     Key of the webhook signature.                  (WACS_APP_SECRET)
+  --app-secret <text>     Key of the webhook signature. For Twilio: the Auth Token. For 360dialog:
+                          the platform secret. For Kapso: the secret_key. (WACS_APP_SECRET)
+  --status-url <url>      Twilio only: where the status callbacks go when a message has no
+                          StatusCallback. Default: none.                 (WACS_STATUS_URL)
+  --sign-base <url>       Twilio only: the public address of your app, when it checks the
+                          signature with that address.                   (WACS_SIGN_BASE)
+  --account-sid <sid>     Twilio only: the Account SID in the webhooks.  (WACS_ACCOUNT_SID)
   --phone-number-id <id>  Id of the business line. Default 100000000000001. (WACS_PHONE_NUMBER_ID)
   --display-number <n>    Number of the business line. Default 15550001000. (WACS_DISPLAY_NUMBER)
   --window-hours <n>      Customer service window. Default 24.          (WACS_WINDOW_HOURS)
@@ -115,6 +124,13 @@ if (args[0] === "demo") {
   demo = { webhookUrl: `http://localhost:${botPort}/webhook`, appSecret: "demo-secret", bot };
 }
 
+try {
+  providerOf(option("--provider", "WACS_PROVIDER"));
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
+}
+
 const sandbox = createSandbox({
   webhookUrl: demo?.webhookUrl ?? option("--webhook-url", "WACS_WEBHOOK_URL"),
   appSecret: demo?.appSecret ?? option("--app-secret", "WACS_APP_SECRET"),
@@ -126,6 +142,9 @@ const sandbox = createSandbox({
   names: option("--names", "WACS_NAMES"),
   token: option("--token", "WACS_TOKEN"),
   provider: option("--provider", "WACS_PROVIDER"),
+  statusUrl: option("--status-url", "WACS_STATUS_URL"),
+  signBase: option("--sign-base", "WACS_SIGN_BASE"),
+  accountSid: option("--account-sid", "WACS_ACCOUNT_SID"),
   dataFile: option("--data", "WACS_DATA") ?? join(homedir(), ".wa-cloud-simulator", `port-${port}.json`),
   // The checkbox of the page decides, and the file keeps that choice. A new --data file saves from the start.
   autosave: args.includes("--no-autosave") || args[0] === "replay" || demo ? false : args.includes("--autosave") ? true : option("--data", "WACS_DATA") !== undefined ? undefined : fromFile(),

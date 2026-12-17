@@ -4,9 +4,11 @@
 import { dialog360Provider } from "./dialog360.mjs";
 import { kapsoProvider } from "./kapso.mjs";
 import { metaProvider } from "./meta.mjs";
+import { twilioProvider } from "./twilio.mjs";
 
 export const PROVIDERS = {
   meta: () => metaProvider(),
+  twilio: () => twilioProvider(),
   "360dialog": () => dialog360Provider(),
   kapso: () => kapsoProvider("kapso"),
   "kapso-meta": () => kapsoProvider("meta"),

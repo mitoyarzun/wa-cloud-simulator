@@ -1,9 +1,12 @@
 {
   "name": "wa-cloud-simulator",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A local stand-in for the WhatsApp Cloud API, with fake contacts that you control. Not affiliated with Meta or WhatsApp.",
   "keywords": [
     "whatsapp",
+    "twilio",
+    "360dialog",
+    "kapso",
     "cloud-api",
     "simulator",
     "sandbox",

@@ -68,6 +68,10 @@ function digits(value) {
  * - token: a secret for the control API. No value: no check, which is correct when only you can reach the
  *   port. With a value, a request to /api/ needs the header `authorization: Bearer <token>`. The page gets
  *   the token from its address, `/#token=<token>`, and keeps it for that tab.
+ * - statusUrl, signBase, accountSid: for the provider "twilio" only. statusUrl: where the status callbacks go
+ *   when a message has no StatusCallback. No value: no status callback. signBase: the public address of the
+ *   app, for example "https://bot.example.com", when the app checks the signature with that address and not
+ *   with the address that the sandbox posts to. accountSid: the Account SID in the webhooks.
  * - retryDelays: the pauses in milliseconds before each new try of a failed webhook, when the retry fault is on. Default [0, 3000, 12000]. Meta tries again at once, then less and less often for 7 days.
  * - now, fetch, random: replaceable for tests.
  */
@@ -89,6 +93,9 @@ export function createSandbox(options = {}) {
     retryDelays: Array.isArray(options.retryDelays) ? options.retryDelays.map(Number) : [0, 3000, 12000],
     /** More headers for each webhook. Some providers let the app set them. */
     webhookHeaders: {},
+    statusUrl: options.statusUrl ?? "",
+    signBase: String(options.signBase ?? "").replace(/\/+$/, ""),
+    accountSid: options.accountSid ?? "AC00000000000000000000000000000001",
     realNow: options.now ?? (() => Date.now()),
     random: options.random ?? Math.random,
     fetch: options.fetch ?? ((...args) => globalThis.fetch(...args)),
@@ -209,7 +216,7 @@ export function createSandbox(options = {}) {
   }
 
   /** A new message id, in the form of the provider. */
-  const newId = () => provider.messageId(ctx);
+  const newId = (hint) => provider.messageId(ctx, hint);
 
   function seconds() {
     return String(Math.floor(cfg.now() / 1000));
@@ -367,7 +374,7 @@ export function createSandbox(options = {}) {
       entry.status = res.status;
       if (!provider.accepted(res.status)) entry.error = (await res.text()).slice(0, 300) || `status ${res.status}`;
       // Some providers take the answer of the app as its next message. A copy of a webhook must not send it again.
-      else if (provider.answer && fault !== "duplicate") await provider.answer(ctx, kind, res, extra);
+      else if (provider.answer && fault !== "duplicate") entry.error = (await provider.answer(ctx, kind, res, extra)) || null;
       else await res.body?.cancel?.();
     } catch (error) {
       entry.error = `No answer from ${request.url}: ${error?.cause?.code ?? error?.message ?? error}`;
@@ -549,7 +556,7 @@ export function createSandbox(options = {}) {
     }
 
     // The provider makes the webhook before the chat changes: a provider that cannot carry this kind of message stops here.
-    record.id = event.id = newId();
+    record.id = event.id = newId({ media: Boolean(event.file) });
     const payload = provider.inbound(ctx, event);
     if (event.target) {
       if (event.emoji) event.target.reactionIn = event.emoji;
@@ -727,7 +734,7 @@ export function createSandbox(options = {}) {
   }
 
   /** A new message of the business, before the provider fills it. */
-  const newRecord = (type) => ({ id: newId(), dir: "out", at: cfg.now(), type, status: "sent" });
+  const newRecord = (type, hint) => ({ id: newId(hint), dir: "out", at: cfg.now(), type, status: "sent" });
 
   /** The kind of request failure that is on, when this request gets it. If not: null. */
   const requestFault = () => (faults.graph !== "none" && chance(faults.graphRate) ? faults.graph : null);
