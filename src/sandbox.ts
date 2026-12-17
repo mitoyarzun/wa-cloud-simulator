@@ -888,7 +888,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
       return { ...g, messages, cost, windowOpen: windowOpen(g) };
     });
     return {
-      config: { provider: provider.name, providerLabel: provider.label, webhookUrl: cfg.webhookUrl, phoneNumberId: cfg.phoneNumberId, displayNumber: cfg.displayNumber, windowHours: cfg.windowHours, concurrency: cfg.concurrency, numberPrefix: cfg.numberPrefix, names: cfg.names, token: cfg.token !== "", nameSets: Object.keys(NAME_SETS), signed: cfg.appSecret !== "", autosave: saving, dataFile: cfg.dataFile, graphVersion: GRAPH_VERSION, checked: CHECKED },
+      config: { provider: provider.name, providerLabel: provider.label, providerDocs: provider.docs, webhookUrl: cfg.webhookUrl, phoneNumberId: cfg.phoneNumberId, displayNumber: cfg.displayNumber, windowHours: cfg.windowHours, concurrency: cfg.concurrency, numberPrefix: cfg.numberPrefix, names: cfg.names, token: cfg.token !== "", nameSets: Object.keys(NAME_SETS), signed: cfg.appSecret !== "", autosave: saving, dataFile: cfg.dataFile, graphVersion: GRAPH_VERSION, checked: CHECKED },
       versions: [...versions].sort(),
       now: cfg.now(),
       clockOffset,

@@ -14,6 +14,7 @@ in `package.json` has no section, so add the section in the same commit as the n
   with its `filename`. This also applies to a message with a `link`.
 - A warning on a message whose file has a type that the documents do not name for that kind of message, for example a PDF
   in an `image` message.
+- In the page, the name of the provider in the top bar opens the API documents of that provider.
 
 ### Changed
 
