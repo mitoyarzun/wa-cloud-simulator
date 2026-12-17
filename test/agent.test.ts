@@ -3,26 +3,28 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { connect, SandboxError } from "../src/client.mjs";
-import { parse, plain, run, target } from "../src/cli.mjs";
-import { TOOLS, createMcp } from "../src/mcp.mjs";
-import { GRAPH_VERSION } from "../src/meta.mjs";
-import { startSandbox } from "../src/testing.mjs";
+import { join } from "node:path";
+import { connect, SandboxError } from "../src/client.js";
+import { parse, plain, run, target } from "../src/cli.js";
+import { TOOLS, createMcp } from "../src/mcp.js";
+import { GRAPH_VERSION } from "../src/meta.js";
+import { ROOT } from "../src/root.js";
+import { startSandbox } from "../src/testing.js";
+import type { StartOptions } from "../src/testing.js";
+import type { Json } from "../src/types.js";
 
-const BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "wa-cloud-simulator.mjs");
-const open = [];
+const BIN = join(ROOT, "dist", "bin", "wa-cloud-simulator.js");
+const open: Array<{ stop: () => Promise<unknown> }> = [];
 afterEach(async () => { for (const wa of open.splice(0)) await wa.stop(); });
 
 /** A sandbox with a bot in the same process: "hi" gets two buttons, a tap gets a text, a picture gets a text. */
-async function withBot(options = {}) {
-  const say = (wa, to, body) => fetch(`${wa.graphBase}/${GRAPH_VERSION}/${wa.phoneNumberId}/messages`, { method: "POST", headers: { authorization: "Bearer t", "content-type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to, ...body }) });
+async function withBot(options: StartOptions = {}) {
+  const say = (wa: { graphBase: string; phoneNumberId: string }, to: string, body: Json) => fetch(`${wa.graphBase}/${GRAPH_VERSION}/${wa.phoneNumberId}/messages`, { method: "POST", headers: { authorization: "Bearer t", "content-type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to, ...body }) });
   const wa = await startSandbox({
     appSecret: "secret",
     ...options,
     handler: async (request) => {
-      for (const m of (await request.json()).entry[0].changes[0].value.messages ?? []) {
+      for (const m of ((await request.json()) as Json).entry[0].changes[0].value.messages ?? []) {
         if (m.type === "text" && m.text.body === "hi") await say(wa, m.from, { type: "interactive", interactive: { type: "button", body: { text: "Are you coming?" }, action: { buttons: [{ type: "reply", reply: { id: "yes", title: "Going" } }, { type: "reply", reply: { id: "no", title: "Not going" } }] } } });
         else if (m.type === "interactive") await say(wa, m.from, { type: "text", text: { body: `Noted: ${m.interactive.button_reply.title}` } });
         else if (m.type === "image") await say(wa, m.from, { type: "text", text: { body: `Got a picture: ${m.image.caption ?? ""}` } });
@@ -51,7 +53,7 @@ test("the client: add a contact, send, tap, read the chat, and clear errors", as
   assert.equal((await client.chat("carter", { last: 1 })).messages.length, 1);
   const picture = await client.sendMedia("carter", { caption: "the cake" }, fast);
   assert.equal(picture.replies[0].text, "Got a picture: the cake");
-  assert.equal((await client.expect("carter", /noted: going/i, { waitMs: 300 })).found.text, "Noted: Going");
+  assert.equal((await client.expect("carter", /noted: going/i, { waitMs: 300 })).found?.text, "Noted: Going");
   assert.equal((await client.expect("carter", "never", { waitMs: 150 })).found, null);
   // No wait, and a text with no answer.
   assert.deepEqual((await client.send("carter", "silence", { waitMs: 0 })).replies, []);
@@ -103,7 +105,7 @@ test("the command line: the options, the text and JSON results, and the exit cod
   assert.deepEqual(target({ url: "http://a" }, { WACS_URL: "http://b" }), { url: "http://a", token: "" });
 
   const { wa } = await withBot();
-  const cli = (...argv) => run([...argv, "--url", wa.graphBase, "--wait", "1500"], {});
+  const cli = async (...argv: string[]) => (await run([...argv, "--url", wa.graphBase, "--wait", "1500"], {})) as { code: number; text: string; json: Json };
   assert.match((await cli("add", "Alice", "Carter", "--number", "14155550101")).text, /^Added Alice Carter, \+14155550101$/);
   assert.match((await cli("contacts")).text, /^Alice Carter {2}\+14155550101 {2}0 messages/);
   const hi = await cli("send", "alice", "hi");
@@ -141,7 +143,7 @@ const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.mode
 test("MCP with the initialize step: the versions, the tools and a conversation", async () => {
   const { client } = await withBot();
   const mcp = createMcp({ client, version: "9.9.9" });
-  const call = (id, method, params) => mcp.handle({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
+  const call = (id: unknown, method: string, params?: Json): Promise<Json> => mcp.handle({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
 
   const init = await call(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
   assert.equal(init.result.protocolVersion, "2025-06-18");
@@ -155,7 +157,7 @@ test("MCP with the initialize step: the versions, the tools and a conversation",
   assert.deepEqual(await call("p", "ping"), { jsonrpc: "2.0", id: "p", result: {} });
 
   const list = (await call(3, "tools/list")).result;
-  assert.deepEqual(list.tools.map((t) => t.name), TOOLS.map((t) => t.name));
+  assert.deepEqual(list.tools.map((t: Json) => t.name), TOOLS.map((t) => t.name));
   assert.equal(list.ttlMs, undefined);
   for (const tool of list.tools) {
     assert.match(tool.name, /^[A-Za-z0-9_.-]{1,128}$/);
@@ -164,9 +166,9 @@ test("MCP with the initialize step: the versions, the tools and a conversation",
     assert.ok(tool.description.length > 20);
     assert.equal(typeof tool.annotations.readOnlyHint, "boolean");
   }
-  assert.equal(new Set(list.tools.map((t) => t.name)).size, list.tools.length);
+  assert.equal(new Set(list.tools.map((t: Json) => t.name)).size, list.tools.length);
 
-  const tool = async (name, args) => (await call(10, "tools/call", { name, arguments: args })).result;
+  const tool = async (name: string, args: Json): Promise<Json> => (await call(10, "tools/call", { name, arguments: args })).result;
   const added = await tool("add_contact", { name: "Alice Carter" });
   assert.equal(added.isError, false);
   assert.equal(added.structuredContent.name, "Alice Carter");
@@ -201,15 +203,15 @@ test("MCP with the initialize step: the versions, the tools and a conversation",
   assert.equal((await tool("reset_sandbox", { confirm: true })).isError, false);
   assert.deepEqual((await call(11, "tools/call", { name: "fly", arguments: {} })).error, { code: -32602, message: "Unknown tool: fly" });
   assert.equal((await call(12, "resources/list")).error.code, -32601);
-  assert.equal((await mcp.handle([{ jsonrpc: "2.0", id: 1, method: "ping" }])).error.code, -32600);
-  assert.equal((await mcp.handle({ id: 5, method: "ping" })).error.code, -32600);
+  assert.equal(((await mcp.handle([{ jsonrpc: "2.0", id: 1, method: "ping" }])) as Json).error.code, -32600);
+  assert.equal(((await mcp.handle({ id: 5, method: "ping" })) as Json).error.code, -32600);
   assert.equal((await call(13, "tools/call", [])).error.code, -32602);
 });
 
 test("MCP of 2026-07-28: no first step, the version in each request", async () => {
   const { client } = await withBot();
   const mcp = createMcp({ client, version: "9.9.9" });
-  const call = (id, method, params = {}, meta = META) => mcp.handle({ jsonrpc: "2.0", id, method, params: { ...params, _meta: meta } });
+  const call = (id: unknown, method: string, params: Json = {}, meta: Json = META): Promise<Json> => mcp.handle({ jsonrpc: "2.0", id, method, params: { ...params, _meta: meta } });
 
   const found = (await call("d", "server/discover")).result;
   assert.equal(found.resultType, "complete");
@@ -242,11 +244,11 @@ test("MCP of 2026-07-28: no first step, the version in each request", async () =
  * Runs the real command with the MCP server and sends the lines one after the other: a request waits
  * for the answer of the request before it. Gives the answers by id.
  */
-function stdio(args, env, lines) {
-  return new Promise((resolve, reject) => {
+function stdio(args: string[], env: Record<string, string>, lines: Array<string | Json>) {
+  return new Promise<{ code: number | null; out: string; err: string; answers: Record<string, Json> }>((resolve, reject) => {
     const child = spawn(process.execPath, [BIN, "mcp", ...args], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
     let out = "", err = "", next = 0, seen = 0;
-    const messages = () => out.split("\n").slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
+    const messages = (): Json[] => out.split("\n").slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
     const step = () => {
       while (next < lines.length) {
         const line = lines[next++];
@@ -307,7 +309,7 @@ test("the mcp command with no sandbox: the tool says how to start one, and --sta
   ]);
   assert.equal(started.code, 0);
   assert.equal(started.answers[1].result.isError, false);
-  assert.deepEqual(started.answers[2].result.structuredContent.contacts.map((c) => c.name), ["Zoe Hall"]);
+  assert.deepEqual(started.answers[2].result.structuredContent.contacts.map((c: Json) => c.name), ["Zoe Hall"]);
   assert.equal(started.answers[2].result.structuredContent.webhookUrl, "http://127.0.0.1:1/webhook");
   // The start text of the sandbox goes to the error stream, not to the output.
   assert.match(started.err, /wa-cloud-simulator is at http:\/\/localhost:/);
@@ -327,7 +329,7 @@ test("send_media of the MCP server sends only a test file of its folder", async 
   const before = process.env.WACS_MEDIA_ROOT;
   process.env.WACS_MEDIA_ROOT = dir;
   try {
-    const send = async (path) => (await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_media", arguments: { contact: "alice", path, caption: "cake", wait_ms: 1500 } } })).result;
+    const send = async (path: string): Promise<Json> => ((await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_media", arguments: { contact: "alice", path, caption: "cake", wait_ms: 1500 } } })) as Json).result;
     await client.add({ name: "Alice" });
     const ok = await send(join(dir, "sub", "cake.png"));
     assert.equal(ok.isError, false);
@@ -343,7 +345,7 @@ test("send_media of the MCP server sends only a test file of its folder", async 
     assert.equal((await client.sendMedia("alice", { path: join(outside, "id.txt") }, { waitMs: 0 })).contact.name, "Alice");
     await assert.rejects(client.sendMedia("alice", { path: dir }), /is not a normal file/);
     // A name of the prototype is not an argument.
-    const proto = await mcp.handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "status", arguments: JSON.parse('{"__proto__": 1, "constructor": 2}') } });
+    const proto = (await mcp.handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "status", arguments: JSON.parse('{"__proto__": 1, "constructor": 2}') } })) as Json;
     assert.match(proto.result.content[0].text, /is not an argument of status/);
   } finally {
     if (before === undefined) delete process.env.WACS_MEDIA_ROOT; else process.env.WACS_MEDIA_ROOT = before;
@@ -357,7 +359,7 @@ test("the command line removes control characters of an app, and checks its opti
   const { wa } = await withBot();
   await assert.rejects(run(["contacts", "--url", wa.graphBase, "--wait", "abc"], {}), /--wait needs a number of milliseconds/);
 
-  const bin = (args, env = {}) => new Promise((resolve) => {
+  const bin = (args: string[], env: Record<string, string> = {}) => new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
     const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, WACS_TOKEN: "", WACS_URL: "", ...env } });
     let err = "", out = "";
     child.stdout.on("data", (d) => { out += d; if (/wa-cloud-simulator is at/.test(out)) child.kill(); });

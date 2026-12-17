@@ -5,12 +5,49 @@
 
 import { createHmac, randomBytes } from "node:crypto";
 
+import type { Contact, InboundEvent, Json, MediaFile, MessageKind, MessageRecord, Provider, ProviderContext, Reply, StatusReason, Warning } from "../types.js";
+
+/** The parameters of a form body. A name that comes more than one time has a list. */
+type Params = Record<string, string | string[] | undefined>;
+
+/** What the app sent with one message. */
+interface SentInfo {
+  statusCallback: string | undefined;
+  from: string | null;
+  to: string;
+  service: string | null;
+  body: string;
+  reply: boolean;
+  template: boolean;
+  /** The status of the REST answer, before the answer goes out. Then null. */
+  fresh: string | null;
+}
+
+/** A Content template that the app made. */
+interface Content {
+  sid: string;
+  friendly_name: unknown;
+  language: string;
+  variables: Record<string, unknown>;
+  /** The kinds of content, from the request of the app. */
+  types: Json;
+  date: string;
+  approval?: { name: string; category: string };
+}
+
+export interface TwimlMessage {
+  body: string;
+  media: string[];
+  to: string | undefined;
+  statusCallback: string | undefined;
+}
+
 const API = "2010-04-01";
 const URL_OF = Symbol("url");
 const KEEP = 5000;
 
 /** The messages of the errors. Twilio documents the code and the title; the exact text of each answer is not public. */
-const ERRORS = {
+const ERRORS: Record<number, string> = {
   20003: "Authentication Error - No credentials provided",
   20404: "The requested resource was not found",
   20429: "Too many requests",
@@ -24,28 +61,28 @@ const ERRORS = {
   21910: "Invalid 'From' and 'To' pair. 'From' and 'To' should be of the same channel",
 };
 /** The errors that arrive in a status callback. */
-const STATUS_ERRORS = {
+const STATUS_ERRORS: Record<StatusReason, { code: number; text: string }> = {
   outsideWindow: { code: 63016, text: "Outside messaging window. For WhatsApp, use a Message Template instead" },
   undeliverable: { code: 63024, text: "Invalid message recipient" },
 };
 
-const sid = (prefix) => `${prefix}${randomBytes(16).toString("hex")}`;
-const address = (number) => `whatsapp:+${number}`;
+const sid = (prefix: string) => `${prefix}${randomBytes(16).toString("hex")}`;
+const address = (number: string) => `whatsapp:+${number}`;
 /** The date form of the 2010 API: RFC 2822 in GMT. */
-const rfc2822 = (ms) => new Date(ms).toUTCString().replace("GMT", "+0000");
-const mediaSid = (file) => `ME${String(file.id).padStart(32, "0")}`;
+const rfc2822 = (ms: number) => new Date(ms).toUTCString().replace("GMT", "+0000");
+const mediaSid = (file: MediaFile) => `ME${String(file.id).padStart(32, "0")}`;
 
 /**
  * The signature of a webhook: the address, then each parameter name and value in the order of the sorted
  * names, HMAC-SHA1 with the Auth Token, in Base64. The same steps as getExpectedTwilioSignature of twilio-node.
  */
-export function twilioSignature(authToken, url, params) {
+export function twilioSignature(authToken: string, url: string, params: Record<string, string>): string {
   const data = Object.keys(params).sort().reduce((text, name) => text + name + params[name], url);
   return createHmac("sha1", authToken).update(Buffer.from(data, "utf-8")).digest("base64");
 }
 
 /** The text of an XML node, with its entities and CDATA parts read. */
-function xmlText(raw) {
+function xmlText(raw: string): string {
   return raw
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;"))
     .replace(/<[^>]+>/g, "")
@@ -59,26 +96,27 @@ function xmlText(raw) {
  * Reads a TwiML answer. Gives `{ messages: [{ body, media, to, statusCallback }], problem }`.
  * Element names are case-sensitive, as in Twilio.
  */
-export function parseTwiml(xml) {
+export function parseTwiml(xml: string): { messages: TwimlMessage[]; problem?: string } {
   const response = /<Response\b[^>]*>([\s\S]*)<\/Response>/.exec(xml);
   if (!response) return /<Response\b[^>]*\/>/.test(xml) ? { messages: [] } : { messages: [], problem: "The answer has no <Response> element." };
-  const messages = [];
+  const messages: TwimlMessage[] = [];
   for (const [, attrs, inner] of response[1].matchAll(/<Message\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Message>)/g)) {
-    const attr = (name) => new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`).exec(attrs)?.slice(2).find((v) => v !== undefined);
+    const attr = (name: string) => new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`).exec(attrs)?.slice(2).find((v) => v !== undefined);
     const text = inner ?? "";
     const bodies = [...text.matchAll(/<Body\b[^>]*>([\s\S]*?)<\/Body>/g)].map((m) => xmlText(m[1]));
     const media = [...text.matchAll(/<Media\b[^>]*>([\s\S]*?)<\/Media>/g)].map((m) => xmlText(m[1]));
     // Text with no <Body> element is the body. Two <Body> elements are joined.
     const body = bodies.length > 0 ? bodies.join("") : xmlText(text.replace(/<Media\b[^>]*>[\s\S]*?<\/Media>/g, ""));
     // For WhatsApp, the `action` attribute is the address of the status callbacks.
-    messages.push({ body, media, to: attr("to") ? xmlText(attr("to")) : undefined, statusCallback: xmlText(attr("action") ?? attr("statusCallback") ?? "") || undefined });
+    const to = attr("to");
+    messages.push({ body, media, to: to ? xmlText(to) : undefined, statusCallback: xmlText(attr("action") ?? attr("statusCallback") ?? "") || undefined });
   }
   const problem = /<Redirect\b/.test(response[1]) ? "wa-cloud-simulator does not follow <Redirect>." : undefined;
   return { messages, problem };
 }
 
 /** The kind of a media file, from the end of its address. Twilio reads the content type of the file itself. */
-function kindOf(url) {
+function kindOf(url: string): string {
   const ext = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(url)?.[1]?.toLowerCase() ?? "";
   if (["jpg", "jpeg", "png", "gif", "webp"].includes(ext)) return "image";
   if (["mp4", "3gp", "mov"].includes(ext)) return "video";
@@ -86,25 +124,25 @@ function kindOf(url) {
   return ext ? "document" : "image";
 }
 
-export function twilioProvider() {
+export function twilioProvider(): Provider {
   /** What the app sent with each message: the address of its status callbacks, the sender, the service. */
-  const sent = new Map();
+  const sent = new Map<string, SentInfo>();
   /** The Content templates that the app made. They stay in memory only. */
-  const contents = new Map();
-  const keep = (map, id, value) => {
+  const contents = new Map<string, Content>();
+  const keep = <V>(map: Map<string, V>, id: string, value: V) => {
     map.set(id, value);
-    while (map.size > KEEP) map.delete(map.keys().next().value);
+    while (map.size > KEEP) map.delete(map.keys().next().value!);
   };
   /** The Account SID of the last request of the app, so that the webhooks have the same one. */
-  let account = null;
-  const accountSid = (ctx) => account ?? ctx.cfg.accountSid;
+  let account: string | null = null;
+  const accountSid = (ctx: ProviderContext) => account ?? ctx.cfg.accountSid;
   const senderSid = "XE00000000000000000000000000000001";
 
-  const fail = (status, code, message = ERRORS[code]) => ({ status, json: { code, message, more_info: `https://www.twilio.com/docs/errors/${code}`, status }, headers: { "x-twilio-error-code": String(code) } });
+  const fail = (status: number, code: number, message = ERRORS[code]) => ({ status, json: { code, message, more_info: `https://www.twilio.com/docs/errors/${code}`, status }, headers: { "x-twilio-error-code": String(code) } });
 
   /** The Message resource of the REST API. */
-  function resource(ctx, record, contact) {
-    const info = sent.get(record.id) ?? {};
+  function resource(ctx: ProviderContext, record: MessageRecord, contact: Contact) {
+    const info: Partial<SentInfo> = sent.get(record.id) ?? {};
     const out = record.dir === "out";
     const acc = accountSid(ctx);
     // The answer to the send request has no failure: Twilio accepts the message, and the channel refuses it later.
@@ -133,7 +171,7 @@ export function twilioProvider() {
       uri: `/${API}/Accounts/${acc}/Messages/${record.id}.json`,
     };
   }
-  const find = (ctx, id) => {
+  const find = (ctx: ProviderContext, id: string) => {
     for (const contact of ctx.contacts()) {
       const record = contact.messages.find((m) => m.id === id);
       if (record) return { contact, record };
@@ -142,14 +180,14 @@ export function twilioProvider() {
   };
 
   /** Puts the variables into a text of a Content template. */
-  const fill = (text, vars) => String(text ?? "").replace(/\{\{\s*([^}\s]+)\s*\}\}/g, (_, name) => String(vars[name] ?? ""));
+  const fill = (text: unknown, vars: Record<string, unknown>) => String(text ?? "").replace(/\{\{\s*([^}\s]+)\s*\}\}/g, (_, name: string) => String(vars[name] ?? ""));
 
   /** Fills `record` from a Content template. Gives the counter of the contact, and false for a kind that cannot go outside of the window. */
-  function fromContent(record, content, given) {
+  function fromContent(record: MessageRecord, content: Content, given: Record<string, unknown>): { kind: MessageKind; window: boolean } {
     const vars = { ...content.variables, ...given };
     const types = content.types ?? {};
     const pick = ["twilio/quick-reply", "twilio/list-picker", "twilio/call-to-action", "whatsapp/card", "twilio/card", "twilio/media", "twilio/location", "twilio/text"].find((key) => types[key]);
-    const t = types[pick] ?? {};
+    const t = types[pick as string] ?? {};
     record.content = { sid: content.sid, type: pick ?? Object.keys(types)[0] ?? "" };
     if (pick === "twilio/location") {
       record.type = "location";
@@ -162,21 +200,21 @@ export function twilioProvider() {
     if (Array.isArray(t.media) && t.media[0]) record.media = { url: fill(t.media[0], vars), mime: kindOf(fill(t.media[0], vars)) };
     if (pick === "twilio/list-picker") {
       record.type = "interactive";
-      record.buttons = (Array.isArray(t.items) ? t.items : []).map((item) => ({ id: String(item.id), title: fill(item.item, vars), list: true }));
+      record.buttons = (Array.isArray(t.items) ? t.items : []).map((item: Json) => ({ id: String(item.id), title: fill(item.item, vars), list: true }));
       return { kind: "interactive", window: true };
     }
     const actions = Array.isArray(t.actions) ? t.actions : [];
-    const replies = actions.filter((a) => (a.type ?? "QUICK_REPLY") === "QUICK_REPLY");
-    const link = actions.find((a) => a.type === "URL");
-    if (replies.length > 0) record.buttons = replies.map((a) => ({ id: String(a.id ?? a.title), title: fill(a.title, vars) }));
+    const replies = actions.filter((a: Json) => (a.type ?? "QUICK_REPLY") === "QUICK_REPLY");
+    const link = actions.find((a: Json) => a.type === "URL");
+    if (replies.length > 0) record.buttons = replies.map((a: Json) => ({ id: String(a.id ?? a.title), title: fill(a.title, vars) }));
     if (link) record.link = { label: fill(link.title, vars), url: fill(link.url, vars) };
     record.type = record.buttons || record.link ? "interactive" : record.media ? kindOf(record.media.url) : "text";
     return { kind: record.buttons || record.link ? "interactive" : record.media ? "media" : "text", window: false };
   }
 
   /** One message of the business: from the REST API, or from a TwiML answer. Gives `{ status, json }`. */
-  function create(ctx, p, extra = {}) {
-    const one = (name) => (Array.isArray(p[name]) ? p[name][0] : p[name]);
+  function create(ctx: ProviderContext, p: Params, extra: { reply?: boolean; statusCallback?: string } = {}) {
+    const one = (name: string): string | undefined => (Array.isArray(p[name]) ? p[name][0] : p[name]);
     const to = String(one("To") ?? "");
     if (!to) return fail(400, 21604);
     const from = one("From"), service = one("MessagingServiceSid");
@@ -190,10 +228,11 @@ export function twilioProvider() {
     const number = ctx.digits(to);
     if (number.length < 7 || number.length > 15) return fail(400, 21211);
     if (body.length > 1600) return fail(400, 21617);
-    let vars = {};
-    if (one("ContentVariables") !== undefined) {
+    let vars: Record<string, unknown> = {};
+    const rawVars = one("ContentVariables");
+    if (rawVars !== undefined) {
       try {
-        vars = JSON.parse(one("ContentVariables"));
+        vars = JSON.parse(rawVars);
         if (!vars || typeof vars !== "object" || Array.isArray(vars)) throw new Error("not an object");
       } catch {
         return fail(400, 21656);
@@ -201,7 +240,7 @@ export function twilioProvider() {
     }
 
     const record = ctx.newRecord("text", { media: mediaUrls.length > 0 });
-    let kind = "text", template = false, warnings;
+    let kind: MessageKind = "text", template = false, warnings: Warning[] | undefined;
     if (contentSid) {
       const content = contents.get(contentSid);
       if (content) {
@@ -230,7 +269,7 @@ export function twilioProvider() {
       record.text = body;
     }
 
-    keep(sent, record.id, {
+    const info: SentInfo = {
       statusCallback: one("StatusCallback") ?? extra.statusCallback,
       from: from ?? null,
       to,
@@ -240,15 +279,16 @@ export function twilioProvider() {
       template: Boolean(contentSid),
       // The first status of the REST answer. No status callback has it.
       fresh: service && !from ? "accepted" : "queued",
-    });
+    };
+    keep(sent, record.id, info);
     const { contact } = ctx.businessMessage({ to: number, record, kind, template, warnings });
     const json = resource(ctx, record, contact);
-    sent.get(record.id).fresh = null;
+    info.fresh = null;
     return { status: 201, json };
   }
 
   /** The parameters that each webhook for a message of a contact has, in the order of a real request. */
-  function inboundParams(ctx, e, more) {
+  function inboundParams(ctx: ProviderContext, e: InboundEvent, more: { MessageType?: string; Body?: string; extra?: Record<string, string> }): Record<string, string> {
     const { contact } = e;
     return {
       SmsMessageSid: e.id,
@@ -270,7 +310,7 @@ export function twilioProvider() {
       ...more.extra,
     };
   }
-  const at = (params, url) => Object.defineProperty(params, URL_OF, { value: url });
+  const at = (params: Record<string, string>, url: string) => Object.defineProperty(params, URL_OF, { value: url });
 
   return {
     name: "twilio",
@@ -285,18 +325,19 @@ export function twilioProvider() {
     },
 
     inbound(ctx, e) {
-      const replied = (record) => ({ OriginalRepliedMessageSender: address(ctx.cfg.displayNumber), OriginalRepliedMessageSid: record });
+      const replied = (record: string) => ({ OriginalRepliedMessageSender: address(ctx.cfg.displayNumber), OriginalRepliedMessageSid: record });
       const quote = e.quoted ? replied(e.quoted.id) : {};
-      let params;
+      let params: Record<string, string>;
       if (e.type === "text") {
         params = inboundParams(ctx, e, { MessageType: "text", Body: e.text, extra: quote });
       } else if (e.type === "button") {
-        const source = e.button.contextId ? find(ctx, e.button.contextId)?.record : null;
-        const list = source?.buttons?.find((b) => b.id === e.button.id)?.list;
+        const button = e.button!;
+        const source = button.contextId ? find(ctx, button.contextId)?.record : null;
+        const list = source?.buttons?.find((b) => b.id === button.id)?.list;
         params = inboundParams(ctx, e, {
           MessageType: list ? "interactive" : "button",
-          Body: e.button.title,
-          extra: { ...(list ? { ListId: e.button.id, ListTitle: e.button.title } : { ButtonText: e.button.title, ButtonPayload: e.button.id }), ...(e.button.contextId ? replied(e.button.contextId) : {}) },
+          Body: button.title,
+          extra: { ...(list ? { ListId: button.id, ListTitle: button.title } : { ButtonText: button.title, ButtonPayload: button.id }), ...(button.contextId ? replied(button.contextId) : {}) },
         });
       } else if (e.file) {
         const url = `${ctx.origin()}/${API}/Accounts/${accountSid(ctx)}/Messages/${e.id}/Media/${mediaSid(e.file)}`;
@@ -304,7 +345,7 @@ export function twilioProvider() {
       } else if (e.type === "location") {
         params = inboundParams(ctx, e, {
           MessageType: "location",
-          extra: { Latitude: String(e.location.latitude), Longitude: String(e.location.longitude), ...(e.location.address ? { Address: e.location.address } : {}), ...(e.location.name ? { Label: e.location.name } : {}), ...quote },
+          extra: { Latitude: String(e.location!.latitude), Longitude: String(e.location!.longitude), ...(e.location!.address ? { Address: e.location!.address } : {}), ...(e.location!.name ? { Label: e.location!.name } : {}), ...quote },
         });
       } else if (e.type === "unsupported") {
         // A message with no content that Twilio can pass on: an empty body and no other parameter.
@@ -317,10 +358,10 @@ export function twilioProvider() {
 
     /** A status callback. Twilio sends one only when the message or the sender has an address for it. */
     status(ctx, { record, contact, status, reason }) {
-      const info = sent.get(record.id) ?? {};
+      const info: Partial<SentInfo> = sent.get(record.id) ?? {};
       const url = info.statusCallback || ctx.cfg.statusUrl;
       if (!url) return null;
-      const error = status === "failed" ? STATUS_ERRORS[reason] ?? STATUS_ERRORS.undeliverable : null;
+      const error = status === "failed" ? (reason ? STATUS_ERRORS[reason] : undefined) ?? STATUS_ERRORS.undeliverable : null;
       return at({
         ...(error ? { ErrorCode: String(error.code), ErrorMessage: error.text } : {}),
         ChannelPrefix: "whatsapp",
@@ -366,7 +407,7 @@ export function twilioProvider() {
       const text = (await res.text()).trim();
       if (kind !== "message" || !text || !extra.contact) return null;
       const type = String(res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-      const reply = (p, more) => create(ctx, { To: address(extra.contact.waId), From: address(ctx.cfg.displayNumber), ...p }, { reply: true, ...more });
+      const reply = (p: Params, more?: { statusCallback?: string }) => create(ctx, { To: address(extra.contact!.waId), From: address(ctx.cfg.displayNumber), ...p }, { reply: true, ...more });
       if (type === "text/plain") {
         // Twilio sends a plain text answer to the contact as a message. An answer of "OK" is a common error.
         reply({ Body: text });
@@ -386,7 +427,7 @@ export function twilioProvider() {
       const content = /^\/v[12]\/Content(?:\/(HX[0-9a-fA-F]{32}))?(\/ApprovalRequests(?:\/whatsapp)?)?$/.exec(path);
       const typing = /^\/v[23]\/Indicators\/Typing(?:\.json)?$/.exec(path);
       if (!rest && !content && !typing) return false;
-      const reply = (out) => {
+      const reply = (out: Reply) => {
         res.writeHead(out.status, { "content-type": "application/json", "cache-control": "no-store", "twilio-request-id": sid("RQ"), ...out.headers });
         res.end(out.json === undefined ? "" : JSON.stringify(out.json));
         return true;
@@ -395,7 +436,7 @@ export function twilioProvider() {
       if (!/^Basic \S+/.test(req.headers.authorization ?? "")) return reply({ ...fail(401, 20003), headers: { "x-twilio-error-code": "20003", "www-authenticate": 'Basic realm="Twilio API"' } });
 
       const form = async () => {
-        const out = {};
+        const out: Record<string, string | string[]> = {};
         for (const [name, value] of new URLSearchParams((await ctx.readBody(req)).toString("utf8"))) out[name] = name in out ? [out[name], value].flat() : value;
         return out;
       };
@@ -408,7 +449,7 @@ export function twilioProvider() {
         if (method !== "POST") return reply(fail(404, 20404, `The requested resource ${path} was not found`));
         // Version 3 has a JSON body, and version 2 has a form body.
         const type = String(req.headers["content-type"] ?? "");
-        let body;
+        let body: Json;
         try {
           body = type.includes("json") ? await ctx.jsonBody(req) : await form();
         } catch {
@@ -424,22 +465,22 @@ export function twilioProvider() {
         const [, id, approval] = content;
         const acc = accountSid(ctx);
         const base = `https://content.twilio.com/v1/Content`;
-        const view = (c) => ({ sid: c.sid, account_sid: acc, friendly_name: c.friendly_name ?? "", language: c.language, variables: c.variables ?? {}, types: c.types, url: `${base}/${c.sid}`, date_created: c.date, date_updated: c.date, links: { approval_create: `${base}/${c.sid}/ApprovalRequests/whatsapp`, approval_fetch: `${base}/${c.sid}/ApprovalRequests` } });
-        const state = (c) => ({ type: "whatsapp", name: c.approval?.name ?? "", category: c.approval?.category ?? "UTILITY", content_type: Object.keys(c.types)[0] ?? "", status: c.approval ? "approved" : "unsubmitted", rejection_reason: "", allow_category_change: true });
+        const view = (c: Content) => ({ sid: c.sid, account_sid: acc, friendly_name: c.friendly_name ?? "", language: c.language, variables: c.variables ?? {}, types: c.types, url: `${base}/${c.sid}`, date_created: c.date, date_updated: c.date, links: { approval_create: `${base}/${c.sid}/ApprovalRequests/whatsapp`, approval_fetch: `${base}/${c.sid}/ApprovalRequests` } });
+        const state = (c: Content) => ({ type: "whatsapp", name: c.approval?.name ?? "", category: c.approval?.category ?? "UTILITY", content_type: Object.keys(c.types)[0] ?? "", status: c.approval ? "approved" : "unsubmitted", rejection_reason: "", allow_category_change: true });
         if (!id) {
           if (method === "GET") {
             const list = [...contents.values()].map(view);
             return reply({ status: 200, json: { contents: list, meta: { page: 0, page_size: list.length, first_page_url: `${base}?PageSize=${list.length}&Page=0`, previous_page_url: null, url: `${base}?PageSize=${list.length}&Page=0`, next_page_url: null, key: "contents" } } });
           }
           if (method !== "POST") return reply(fail(404, 20404, `The requested resource ${path} was not found`));
-          let body;
+          let body: Json;
           try {
             body = await ctx.jsonBody(req);
           } catch {
             return reply(fail(400, 20001, "The request body is not valid JSON."));
           }
           if (typeof body.language !== "string" || !body.types || typeof body.types !== "object") return reply(fail(400, 20001, "language and types are required"));
-          const made = { sid: sid("HX"), friendly_name: body.friendly_name, language: body.language, variables: body.variables ?? {}, types: body.types, date: new Date(ctx.now()).toISOString().replace(/\.\d+Z$/, "Z") };
+          const made: Content = { sid: sid("HX"), friendly_name: body.friendly_name, language: body.language, variables: body.variables ?? {}, types: body.types, date: new Date(ctx.now()).toISOString().replace(/\.\d+Z$/, "Z") };
           keep(contents, made.sid, made);
           return reply({ status: 201, json: view(made) });
         }
@@ -448,7 +489,7 @@ export function twilioProvider() {
         if (approval) {
           if (method === "GET") return reply({ status: 200, json: { sid: found.sid, account_sid: acc, whatsapp: state(found), url: `${base}/${found.sid}/ApprovalRequests` } });
           if (method === "POST") {
-            let body = {};
+            let body: Json = {};
             try {
               body = await ctx.jsonBody(req);
             } catch {
@@ -467,7 +508,7 @@ export function twilioProvider() {
         return reply(fail(404, 20404, `The requested resource ${path} was not found`));
       }
 
-      const parts = (rest[1] ?? "").split("/").filter(Boolean);
+      const parts = (rest?.[1] ?? "").split("/").filter(Boolean);
       const missing = () => reply(fail(404, 20404, `The requested resource ${path} was not found`));
       if (parts[0] !== "Accounts" || !/^AC[0-9a-fA-F]{32}$/.test(parts[1] ?? "")) return missing();
       account = parts[1];
@@ -496,7 +537,7 @@ export function twilioProvider() {
       if (tail[0] === "Messages" && /^(SM|MM)[0-9a-fA-F]{32}$/.test(tail[1] ?? "") && method === "GET" && (tail[2] === "Media" || tail[2] === "Media.json")) {
         const found = find(ctx, tail[1]);
         const file = found?.record.dir === "in" && found.record.media?.id ? ctx.getMedia(found.record.media.id) : null;
-        const facts = (f) => ({ account_sid: account, content_type: f.mime, date_created: rfc2822(f.at), date_updated: rfc2822(f.at), parent_sid: tail[1], sid: mediaSid(f), uri: `/${API}/Accounts/${account}/Messages/${tail[1]}/Media/${mediaSid(f)}.json` });
+        const facts = (f: MediaFile) => ({ account_sid: account, content_type: f.mime, date_created: rfc2822(f.at), date_updated: rfc2822(f.at), parent_sid: tail[1], sid: mediaSid(f), uri: `/${API}/Accounts/${account}/Messages/${tail[1]}/Media/${mediaSid(f)}.json` });
         if (!found) return missing();
         if (tail[2] === "Media.json") {
           const uri = `/${API}/Accounts/${account}/Messages/${tail[1]}/Media.json`;

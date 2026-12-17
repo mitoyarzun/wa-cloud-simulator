@@ -1,7 +1,18 @@
 // The commands that drive a sandbox that runs: add a contact, write as a contact, read a chat.
 // Each command is one call of the client, so a shell script or a coding agent can test an app with them.
 
-import { SandboxError, connect, line } from "./client.mjs";
+import { SandboxError, connect, line } from "./client.js";
+import type { Client, ConnectOptions, Faults } from "./client.js";
+
+/** The options of a command line: a text, or `true` for an option that has no value. */
+export type CliOptions = Record<string, string | true | undefined>;
+
+/** What a command gives: a code for the process, a text for a person, and data for a program. */
+export interface CommandResult {
+  code: number;
+  text: string;
+  json: unknown;
+}
 
 export const CLIENT_HELP = `Commands for a sandbox that runs. Each one takes --url, --token and --json.
 
@@ -37,14 +48,14 @@ export const CLIENT_HELP = `Commands for a sandbox that runs. Each one takes --u
 export const CLIENT_COMMANDS = ["status", "contacts", "add", "remove", "send", "tap", "media", "chat", "expect", "read", "close-window", "webhooks", "clock", "faults", "reset"];
 
 /** Splits the arguments into words and options. An option in `flags` has no value. */
-export function parse(argv, flags = ["json", "yes", "start", "no-wait", "help"]) {
-  const words = [], options = {};
+export function parse(argv: string[], flags: string[] = ["json", "yes", "start", "no-wait", "help"]): { words: string[]; options: CliOptions } {
+  const words: string[] = [], options: CliOptions = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--") { words.push(...argv.slice(i + 1)); break; }
     // "+25" and "-5" are words, not options.
     if (!arg.startsWith("--")) { words.push(arg); continue; }
-    const [key, inline] = arg.slice(2).split(/=(.*)/s);
+    const [key, inline] = arg.slice(2).split(/=(.*)/s) as [string, string | undefined];
     if (inline !== undefined) options[key] = inline;
     else if (flags.includes(key)) options[key] = true;
     else if (argv[i + 1] !== undefined) options[key] = argv[++i];
@@ -54,51 +65,51 @@ export function parse(argv, flags = ["json", "yes", "start", "no-wait", "help"])
 }
 
 /** The address of the sandbox from the options and the environment. */
-export function target(options, env = process.env) {
+export function target(options: CliOptions, env: NodeJS.ProcessEnv = process.env): { url: string; token: string } {
   return {
-    url: options.url ?? env.WACS_URL ?? `http://localhost:${options.port ?? env.WACS_PORT ?? 8790}`,
-    token: options.token ?? env.WACS_TOKEN ?? "",
+    url: String(options.url ?? env.WACS_URL ?? `http://localhost:${options.port ?? env.WACS_PORT ?? 8790}`),
+    token: String(options.token ?? env.WACS_TOKEN ?? ""),
   };
 }
 
-const FAULT_KEYS = { duplicate: Number, delayMs: Number, graphRate: Number, shuffleStatuses: (v) => v === "true" || v === "1", retry: (v) => v === "true" || v === "1", graph: String };
-const ALL_OFF = { duplicate: 0, delayMs: 0, shuffleStatuses: false, retry: false, graph: "none", graphRate: 1 };
+const FAULT_KEYS: Record<keyof Faults, (value: string) => number | boolean | string> = { duplicate: Number, delayMs: Number, graphRate: Number, shuffleStatuses: (v) => v === "true" || v === "1", retry: (v) => v === "true" || v === "1", graph: String };
+const ALL_OFF: Faults = { duplicate: 0, delayMs: 0, shuffleStatuses: false, retry: false, graph: "none", graphRate: 1 };
 
-function parseFaults(words) {
+function parseFaults(words: string[]): Faults {
   if (words.length === 1 && words[0] === "off") return ALL_OFF;
-  const out = {};
+  const out: Record<string, number | boolean | string> = {};
   for (const word of words) {
-    const [key, value] = word.split(/=(.*)/s);
+    const [key, value] = word.split(/=(.*)/s) as [string, string | undefined];
     if (!Object.hasOwn(FAULT_KEYS, key) || value === undefined) throw new SandboxError(`"${word}" is not a fault. Use name=value with one of: ${Object.keys(FAULT_KEYS).join(", ")}. Or: faults off.`);
-    out[key] = FAULT_KEYS[key](value);
+    out[key] = FAULT_KEYS[key as keyof Faults](value);
   }
   return out;
 }
 
-function pattern(text) {
+function pattern(text: string): string | RegExp {
   const m = /^\/(.+)\/([a-z]*)$/s.exec(text);
   if (!m) return text;
   try {
-    return new RegExp(m[1], m[2]);
+    return new RegExp(m[1]!, m[2]);
   } catch (error) {
-    throw new SandboxError(`"${text}" is not a correct pattern: ${error.message}`);
+    throw new SandboxError(`"${text}" is not a correct pattern: ${(error as Error).message}`);
   }
 }
 
-const contactLine = (c) => `${c.name}  +${c.number}  ${c.messages} message${c.messages === 1 ? "" : "s"}${c.windowOpen ? "" : "  window closed"}${c.blocked ? "  blocked the business" : ""}${c.noAccount ? "  no account" : ""}`;
-const replyLines = (list) => (list.length ? list.map(line).join("\n") : "(no answer of the business in this time)");
+const contactLine = (c: { name: string; number: string; messages: number; windowOpen: boolean; blocked?: boolean; noAccount?: boolean }) => `${c.name}  +${c.number}  ${c.messages} message${c.messages === 1 ? "" : "s"}${c.windowOpen ? "" : "  window closed"}${c.blocked ? "  blocked the business" : ""}${c.noAccount ? "  no account" : ""}`;
+const replyLines = (list: Parameters<typeof line>[0][]) => (list.length ? list.map(line).join("\n") : "(no answer of the business in this time)");
 
 /**
  * Runs one command. The result: { code, text, json }. `text` is for a person, `json` for a program.
  */
-export async function run(argv, env = process.env, deps = {}) {
+export async function run(argv: string[], env: NodeJS.ProcessEnv = process.env, deps: { connect?: (options: ConnectOptions) => Client } = {}): Promise<CommandResult> {
   const { words, options } = parse(argv);
   const [command, ...rest] = words;
   const wa = (deps.connect ?? connect)(target(options, env));
   const waitMs = Number(options.wait ?? 5000);
   if (!(waitMs >= 0)) throw new SandboxError(`--wait needs a number of milliseconds. "${options.wait}" is not one.`);
   const wait = { waitMs: options["no-wait"] ? 0 : waitMs };
-  const need = (value, what) => {
+  const need = (value: string | undefined, what: string): string => {
     if (value === undefined || value === "") throw new SandboxError(`${command} needs ${what}. See --help.`);
     return value;
   };
@@ -123,7 +134,7 @@ export async function run(argv, env = process.env, deps = {}) {
       return { code: 0, text: contacts.length ? contacts.map(contactLine).join("\n") : "No contacts. Add one: add \"Alice\"", json: contacts };
     }
     case "add": {
-      const made = await wa.add({ name: rest.join(" ") || undefined, number: options.number });
+      const made = await wa.add({ name: rest.join(" ") || undefined, number: options.number as string | undefined });
       return { code: 0, text: `Added ${made.name}, +${made.number}`, json: made };
     }
     case "remove": {
@@ -139,7 +150,7 @@ export async function run(argv, env = process.env, deps = {}) {
       return { code: 0, text: wait.waitMs ? replyLines(out.replies) : `Tapped as ${out.contact.name}.`, json: out };
     }
     case "media": {
-      const out = await wa.sendMedia(need(rest[0], "a contact"), { path: rest[1], caption: options.caption ?? "", kind: options.kind }, wait);
+      const out = await wa.sendMedia(need(rest[0], "a contact"), { path: rest[1], caption: String(options.caption ?? ""), kind: options.kind as string | undefined }, wait);
       return { code: 0, text: wait.waitMs ? replyLines(out.replies) : `Sent as ${out.contact.name}.`, json: out };
     }
     case "chat": {
@@ -188,10 +199,10 @@ export async function run(argv, env = process.env, deps = {}) {
 }
 
 /** The text with no control characters, but with its line breaks and tabs. */
-export const plain = (text) => String(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "\uFFFD");
+export const plain = (text: unknown): string => String(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "\uFFFD");
 
 /** Runs one command and writes the result. The process ends with the code of the command. */
-export async function main(argv) {
+export async function main(argv: string[]): Promise<void> {
   const json = argv.includes("--json");
   try {
     const out = await run(argv);

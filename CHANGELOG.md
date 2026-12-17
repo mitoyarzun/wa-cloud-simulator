@@ -17,7 +17,10 @@ in `package.json` has no section, so add the section in the same commit as the n
 
 ### Changed
 
-- The Meta wire format is in `src/providers/meta.mjs`. The behavior for Meta is the same.
+- The code is TypeScript. The package has the compiled JavaScript in `dist/` and the type declarations for
+  each entry: `wa-cloud-simulator`, `/testing`, `/session`, `/client` and `/mcp`. The package still has no
+  runtime dependency.
+- The Meta wire format is in `src/providers/meta.ts`. The behavior for Meta is the same.
 - A sandbox for Twilio or Kapso refuses a contact action that the provider has no webhook for, for example a reaction.
 
 ## 0.2.0 (2026-12-17)

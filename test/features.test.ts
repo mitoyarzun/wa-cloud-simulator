@@ -1,29 +1,31 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { startSandbox } from "../src/testing.mjs";
-import { lint } from "../src/lint.mjs";
-import { GRAPH_VERSION } from "../src/meta.mjs";
+import { startSandbox } from "../src/testing.js";
+import type { StartOptions } from "../src/testing.js";
+import type { Json } from "../src/types.js";
+import { lint } from "../src/lint.js";
+import { GRAPH_VERSION } from "../src/meta.js";
 
 const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A failed test must not leave a server open: the test run would not end.
-const open = [];
+const open: Array<{ stop: () => Promise<unknown> }> = [];
 afterEach(async () => { for (const wa of open.splice(0)) await wa.stop(); });
 
 /**
  * A sandbox with a small bot in the same process. The bot answers "hi" with two buttons, a tap with a
  * text that has a time and a code, and each other text with the same text.
  */
-async function withBot(options = {}, variant = {}) {
-  const hooks = [];
+async function withBot(options: { sandbox?: StartOptions; failFirst?: number; version?: string; quiet?: boolean } = {}, variant: { question?: string } = {}) {
+  const hooks: Json[] = [];
   let failures = options.failFirst ?? 0;
-  const say = (wa, to, body) => fetch(`${wa.graphBase}/${options.version ?? GRAPH_VERSION}/${wa.phoneNumberId}/messages`, { method: "POST", headers: { authorization: "Bearer t", "content-type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to, ...body }) });
+  const say = (wa: { graphBase: string; phoneNumberId: string }, to: string, body: Json) => fetch(`${wa.graphBase}/${options.version ?? GRAPH_VERSION}/${wa.phoneNumberId}/messages`, { method: "POST", headers: { authorization: "Bearer t", "content-type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to, ...body }) });
   const wa = await startSandbox({
     appSecret: "secret",
     retryDelays: [5, 5],
     ...options.sandbox,
     handler: async (request) => {
-      const json = await request.json();
+      const json = (await request.json()) as Json;
       hooks.push(json);
       if (failures > 0) { failures -= 1; return new Response("busy", { status: 503 }); }
       const value = json.entry[0].changes[0].value;
@@ -37,8 +39,8 @@ async function withBot(options = {}, variant = {}) {
     },
   });
   open.push(wa);
-  const values = () => hooks.map((h) => h.entry[0].changes[0].value);
-  return { wa, hooks, values, say: (to, body) => say(wa, to, body) };
+  const values = (): Json[] => hooks.map((h) => h.entry[0].changes[0].value);
+  return { wa, hooks, values, say: (to: string, body: Json) => say(wa, to, body) };
 }
 
 test("the test library: send, wait for the answer, tap a button", async () => {
@@ -46,7 +48,7 @@ test("the test library: send, wait for the answer, tap a button", async () => {
   const alice = wa.contact("Alice");
   await alice.send("hi");
   const question = await alice.expectReply("Are you coming?");
-  assert.deepEqual(question.buttons.map((b) => b.title), ["Going", "Not going"]);
+  assert.deepEqual(question.buttons?.map((b) => b.title), ["Going", "Not going"]);
   await alice.tap("Going");
   const answer = await alice.expectReply(/^Noted: Going/);
   assert.equal(answer.type, "text");
@@ -91,7 +93,7 @@ test("faults: the Graph API answers with a rate limit or a server error", async 
   await alice.send("hi");
   wa.faults({ graph: "rateLimit" });
   const limited = await say(alice.waId, { type: "text", text: { body: "x" } });
-  assert.equal((await limited.json()).error.code, 130429);
+  assert.equal(((await limited.json()) as Json).error.code, 130429);
   wa.faults({ graph: "server" });
   assert.equal((await say(alice.waId, { type: "text", text: { body: "x" } })).status, 500);
   wa.faults({ graph: "none" });
@@ -105,15 +107,15 @@ test("one clock: the window closes and the media address gets too old", async ()
   const alice = wa.contact("Alice");
   await alice.sendMedia(Buffer.from("fake"), "image/jpeg");
   const id = values()[0].messages[0].image.id;
-  const info = await (await fetch(`${wa.graphBase}/${GRAPH_VERSION}/${id}`, { headers: { authorization: "Bearer t" } })).json();
+  const info = (await (await fetch(`${wa.graphBase}/${GRAPH_VERSION}/${id}`, { headers: { authorization: "Bearer t" } })).json()) as Json;
   assert.equal((await fetch(info.url)).status, 200);
   wa.advance(25);
   assert.equal((await fetch(info.url)).status, 404);
   await say(alice.waId, { type: "text", text: { body: "tarde" } });
   await settle();
-  assert.equal(alice.last.status, "failed");
+  assert.equal(alice.last?.status, "failed");
   assert.equal(values().at(-1).statuses[0].errors[0].code, 131047);
-  assert.ok(alice.last.at - alice.messages[0].at >= 25 * 3600_000);
+  assert.ok(alice.last!.at - alice.messages[0].at >= 25 * 3600_000);
   await wa.stop();
 });
 
@@ -145,7 +147,7 @@ test("record a session, replay it, and see the message that changed", async () =
   const session = JSON.parse(JSON.stringify(first.wa.sandbox.stopRecording()));
   await first.wa.stop();
   assert.equal(session.format, "wa-cloud-simulator/session");
-  assert.deepEqual(session.steps.map((s) => (s.do ? `do ${s.do.type}` : `expect ${s.expect.type}`)), ["do text", "expect interactive", "do button", "expect text", "do reaction"]);
+  assert.deepEqual(session.steps.map((s: Json) => (s.do ? `do ${s.do.type}` : `expect ${s.expect.type}`)), ["do text", "expect interactive", "do button", "expect text", "do reaction"]);
 
   // The same bot: the time and the code in its answer are different, and the masks hide them.
   const same = await withBot();
@@ -159,8 +161,8 @@ test("record a session, replay it, and see the message that changed", async () =
   assert.equal(bad.ok, false);
   assert.equal(bad.differences.length, 1);
   assert.equal(bad.differences[0].kind, "different");
-  assert.equal(bad.differences[0].expected.text, "Are you coming?");
-  assert.equal(bad.differences[0].got.text, "Will you be there?");
+  assert.equal((bad.differences[0].expected as Json).text, "Are you coming?");
+  assert.equal((bad.differences[0].got as Json).text, "Will you be there?");
   assert.match(bad.text, /DIFFERENT: 2 messages/);
   await changed.wa.stop();
 
@@ -176,8 +178,8 @@ test("the lint warns, and the message still passes", async () => {
   await alice.send("hi");
   const res = await say(`+${alice.waId.slice(0, 2)} ${alice.waId.slice(2)}`, { type: "text", color: "red", text: { body: "sin enlace", preview_url: true } });
   assert.equal(res.status, 200);
-  assert.deepEqual(alice.last.warnings.map((w) => w.field), ["color", "to", "text.preview_url"]);
-  assert.equal(alice.last.version, "v19.0");
+  assert.deepEqual(alice.last?.warnings?.map((w) => w.field), ["color", "to", "text.preview_url"]);
+  assert.equal(alice.last?.version, "v19.0");
   assert.equal(wa.sandbox.snapshot().totals.warnings, 3);
   assert.deepEqual(wa.sandbox.snapshot().versions, ["v19.0"]);
   const twins = lint({ messaging_product: "whatsapp", to: "1", type: "interactive", interactive: { type: "button", body: { text: "x".repeat(1025) }, footer: { text: "y".repeat(61) }, action: { buttons: [{ type: "reply", reply: { id: "a", title: "Sí" } }, { type: "reply", reply: { id: "a", title: "Sí" } }] } } });
@@ -202,7 +204,7 @@ test("the cost meter: a price for each category and each start of a number", asy
   assert.equal(Number(snap.totals.cost.toFixed(2)), 0.18);
   assert.deepEqual(snap.categories.marketing, { count: 1, cost: 0.09 });
   assert.deepEqual(snap.templates, ["notice", "promo"]);
-  assert.equal(snap.contacts[0].messages.find((m) => m.template?.name === "promo").category, "marketing");
+  assert.equal(snap.contacts[0].messages.find((m) => m.template?.name === "promo")?.category, "marketing");
   // With the free number of Meta, the service messages have no charge and say so in the status webhook.
   wa.sandbox.setPrices({ freeServicePerMonth: 1000 });
   assert.equal(Number(wa.sandbox.snapshot().totals.cost.toFixed(2)), 0.14);
@@ -224,7 +226,7 @@ test("contact actions: a reaction, a quoted reply, a location, a voice note, an 
 
   await alice.react("❤️");
   assert.deepEqual([last().type, last().reaction], ["reaction", { message_id: welcome.id, emoji: "❤️" }]);
-  assert.equal(alice.last.reactionIn, "❤️");
+  assert.equal(alice.last?.reactionIn, "❤️");
   await alice.react("");
   assert.deepEqual(last().reaction, { message_id: welcome.id });
   assert.equal(alice.messages.length, 2);
@@ -240,15 +242,15 @@ test("contact actions: a reaction, a quoted reply, a location, a voice note, an 
 
   // The business reacts and quotes.
   const thanks = alice.messages.find((m) => m.text === "gracias");
-  assert.equal((await say(alice.waId, { type: "reaction", reaction: { message_id: thanks.id, emoji: "👍" } })).status, 200);
-  assert.equal(thanks.reactionOut, "👍");
-  await say(alice.waId, { type: "text", context: { message_id: thanks.id }, text: { body: "De nada" } });
-  assert.equal(alice.last.quote.id, thanks.id);
+  assert.equal((await say(alice.waId, { type: "reaction", reaction: { message_id: thanks!.id, emoji: "👍" } })).status, 200);
+  assert.equal(thanks!.reactionOut, "👍");
+  await say(alice.waId, { type: "text", context: { message_id: thanks!.id }, text: { body: "De nada" } });
+  assert.equal(alice.last?.quote?.id, thanks!.id);
 
   alice.block();
   assert.equal((await say(alice.waId, { type: "text", text: { body: "Are you still there?" } })).status, 200);
   await settle();
-  assert.equal(alice.last.status, "failed");
+  assert.equal(alice.last?.status, "failed");
   assert.equal(values().at(-1).statuses[0].errors[0].code, 131026);
   await assert.rejects(alice.send("x"), /blocked the business/);
   await wa.stop();

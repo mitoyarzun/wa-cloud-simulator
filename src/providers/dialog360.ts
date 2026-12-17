@@ -3,16 +3,18 @@
 // webhooks and the download of a media file are different. docs/COVERAGE.md has the sources.
 
 import { createHmac } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 
-import { metaProvider } from "./meta.mjs";
+import { metaProvider } from "./meta.js";
+import type { GraphReply, Json, MetaProvider, ProviderContext } from "../types.js";
 
 const LOOKASIDE = "https://lookaside.fbsbx.com";
 
-export function dialog360Provider() {
-  const key = (req) => String(req.headers["d360-api-key"] ?? "").trim() !== "";
+export function dialog360Provider(): MetaProvider {
+  const key = (req: IncomingMessage) => String(req.headers["d360-api-key"] ?? "").trim() !== "";
   /** An error of 360dialog itself is a string. An error of Meta passes through as the Meta object. */
-  const flat = (status, error) => ({ status, json: { error } });
-  const webhook = (ctx) => ({ url: ctx.cfg.webhookUrl, headers: { ...ctx.cfg.webhookHeaders } });
+  const flat = (status: number, error: string): GraphReply => ({ status, json: { error } });
+  const webhook = (ctx: ProviderContext) => ({ url: ctx.cfg.webhookUrl, headers: { ...ctx.cfg.webhookHeaders } });
 
   return metaProvider({
     name: "360dialog",
@@ -28,14 +30,14 @@ export function dialog360Provider() {
     unauthorized: () => flat(401, "Invalid API key"),
     unsupported: (method, path) => flat(400, `wa-cloud-simulator does not support ${method} ${path} for 360dialog.`),
     // No X-Hub-Signature-256. The key is the platform secret of the account, and the value has no prefix.
-    sign: (ctx, body) => (ctx.cfg.appSecret ? { "x-360dialog-signature": createHmac("sha256", ctx.cfg.appSecret).update(body).digest("hex") } : {}),
+    sign: (ctx, body): Record<string, string> => (ctx.cfg.appSecret ? { "x-360dialog-signature": createHmac("sha256", ctx.cfg.appSecret).update(body).digest("hex") } : {}),
     // The address stays on the host of Meta. The app replaces the origin with the host of 360dialog and sends its key.
     mediaFields: (ctx, req, file, until) => ({ url: `${LOOKASIDE}/whatsapp_business/attachments/?mid=${file.id}&source=getMedia&ext=${Math.floor(until / 1000)}&hash=SIM` }),
 
     async routes(ctx, { req, res, url, path, method }) {
       const known = path === "/v1/configs/webhook" || path === "/health_status" || path === "/whatsapp_business/attachments";
       if (!known) return false;
-      const reply = (status, json) => { ctx.send(res, status, json); return true; };
+      const reply = (status: number, json: unknown) => { ctx.send(res, status, json); return true; };
       if (!key(req)) return reply(401, { error: "Invalid API key" });
 
       // The second step of a media download, after the app replaced the origin of the address.
@@ -52,7 +54,7 @@ export function dialog360Provider() {
       if (path === "/v1/configs/webhook") {
         if (method === "GET") return reply(200, webhook(ctx));
         if (method === "POST") {
-          let body;
+          let body: Json;
           try {
             body = await ctx.jsonBody(req);
           } catch {
@@ -70,7 +72,7 @@ export function dialog360Provider() {
       // The only way to learn the phone number id from the key.
       if (path === "/health_status" && method === "GET") {
         const { cfg } = ctx;
-        const all = { display_phone_number: cfg.displayNumber, verified_name: "wa-cloud-simulator", quality_rating: "GREEN", status: "CONNECTED", platform_type: "CLOUD_API", account_mode: "LIVE" };
+        const all: Record<string, string> = { display_phone_number: cfg.displayNumber, verified_name: "wa-cloud-simulator", quality_rating: "GREEN", status: "CONNECTED", platform_type: "CLOUD_API", account_mode: "LIVE" };
         const wanted = String(url.searchParams.get("fields") ?? "").split(",").map((f) => f.trim()).filter((f) => Object.hasOwn(all, f));
         return reply(200, {
           health_status: {

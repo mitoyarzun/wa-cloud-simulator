@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "moduleDetection": "legacy",
+    "strict": true,
+    "noUncheckedIndexedAccess": false,
+    "types": [],
+    "rootDir": ".",
+    "outDir": "../dist/pages",
+    "removeComments": false,
+    "skipLibCheck": true
+  },
+  "files": ["api.d.ts", "ui.ts"]
+}

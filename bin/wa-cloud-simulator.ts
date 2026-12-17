@@ -2,15 +2,16 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { CLIENT_COMMANDS, CLIENT_HELP, main as clientMain, parse, target } from "../src/cli.mjs";
-import { connect } from "../src/client.mjs";
-import { serve } from "../src/mcp.mjs";
-import { createSandbox } from "../src/sandbox.mjs";
-import { providerOf } from "../src/providers/index.mjs";
-import { formatReport } from "../src/session.mjs";
+import { join } from "node:path";
+import { CLIENT_COMMANDS, CLIENT_HELP, main as clientMain, parse, target } from "../src/cli.js";
+import { connect } from "../src/client.js";
+import { serve } from "../src/mcp.js";
+import { ROOT } from "../src/root.js";
+import { createSandbox } from "../src/sandbox.js";
+import { providerOf } from "../src/providers/index.js";
+import { formatReport } from "../src/session.js";
 
 const HELP = `wa-cloud-simulator: a local stand-in for the WhatsApp Cloud API, with fake contacts.
 
@@ -67,10 +68,10 @@ if (args[0] !== undefined && !args[0].startsWith("-") && !["demo", "replay", "mc
   process.stderr.write(`"${args[0]}" is not a command. See --help.\n`);
   process.exit(2);
 }
-const VERSION = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8")).version;
+const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 /** mcp: standard output has only protocol messages, so each other line goes to standard error. */
 const mcp = args[0] === "mcp";
-const say = (text) => (mcp ? process.stderr : process.stdout).write(text);
+const say = (text: string) => (mcp ? process.stderr : process.stdout).write(text);
 if (mcp && !args.includes("--start")) {
   await serve({ client: connect(target(parse(args.slice(1)).options)), version: VERSION });
   process.exit(0);
@@ -78,14 +79,14 @@ if (mcp && !args.includes("--start")) {
 if (mcp) {
   // --start: use the sandbox that runs at the address. Start one in this process only when none answers.
   const client = connect(target(parse(args.slice(1)).options));
-  const there = await client.state().then(() => true, (error) => /has a token/.test(error.message));
+  const there = await client.state().then(() => true, (error: Error) => /has a token/.test(error.message));
   if (there) {
     await serve({ client, version: VERSION });
     process.exit(0);
   }
 }
 /** The value of an option, as `--flag value` or `--flag=value`, or the environment variable. */
-function option(flag, env) {
+function option(flag: string, env: string): string | undefined {
   const joined = args.find((arg) => arg.startsWith(`${flag}=`));
   if (joined !== undefined) return joined.slice(flag.length + 1);
   const i = args.indexOf(flag);
@@ -111,23 +112,23 @@ function fromFile() {
 /** demo: the example bot as a second process on a free port. It gets the webhooks of this sandbox. */
 let demo = null;
 if (args[0] === "demo") {
-  const botPort = await new Promise((resolve) => {
+  const botPort = await new Promise<number>((resolve) => {
     const probe = createServer().listen(0, "127.0.0.1", () => {
-      const free = probe.address().port;
+      const free = (probe.address() as AddressInfo).port;
       probe.close(() => resolve(free));
     });
   });
-  const bot = join(dirname(fileURLToPath(import.meta.url)), "..", "examples", "demo-bot.mjs");
+  const bot = join(ROOT, "dist", "examples", "demo-bot.js");
   const env = { ...process.env, PORT: String(botPort), WA_APP_SECRET: "demo-secret", WA_API_BASE: `http://localhost:${port}`, WA_PHONE_NUMBER_ID: option("--phone-number-id", "WACS_PHONE_NUMBER_ID") ?? "100000000000001" };
   const child = spawn(process.execPath, [bot], { env, stdio: ["ignore", "ignore", "inherit"] });
   process.on("exit", () => child.kill());
-  demo = { webhookUrl: `http://localhost:${botPort}/webhook`, appSecret: "demo-secret", bot };
+  demo = { webhookUrl: `http://localhost:${botPort}/webhook`, appSecret: "demo-secret", bot: join(ROOT, "examples", "demo-bot.ts") };
 }
 
 try {
   providerOf(option("--provider", "WACS_PROVIDER"));
 } catch (error) {
-  console.error(error.message);
+  console.error((error as Error).message);
   process.exit(2);
 }
 

@@ -1,23 +1,25 @@
 // A session file: the actions of the contacts, and the messages of the business that came between them.
 // A replay does the same actions again and reports each message of the business that is different.
 
+import type { Action, Difference, ErrorLike, Mask, MessageRecord, ReplayOptions, ReplayReport, Sandbox, Session, Shape } from "./types.js";
+
 export const SESSION_FORMAT = "wa-cloud-simulator/session";
 
 /**
  * Parts of a text that change between two runs. Each mask replaces its matches before the comparison.
  * A session file has its own list. Edit that list when a text of your bot has a part that changes.
  */
-export const DEFAULT_MASKS = [
+export const DEFAULT_MASKS: Mask[] = [
   { pattern: "[A-Za-z0-9_-]{20,}", replace: "<token>" },
   { pattern: "\\d{4,}", replace: "<number>" },
   { pattern: "\\b\\d{1,2}:\\d{2}\\b", replace: "<time>" },
 ];
 
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** The parts of a message of the business that a replay compares. */
-export function shapeOf(record) {
-  const shape = { type: record.type };
+export function shapeOf(record: MessageRecord): Shape {
+  const shape: Shape = { type: record.type };
   if (record.status === "failed") shape.failed = true;
   if (record.header) shape.header = record.header;
   if (record.text) shape.text = record.text;
@@ -31,53 +33,56 @@ export function shapeOf(record) {
 }
 
 /** The masks of a session file are patterns that run on this computer. Open only a session file that you trust. */
-function compile(masks) {
+function compile(masks: readonly Mask[] | undefined): Array<{ re: RegExp; replace: string }> {
   const list = Array.isArray(masks) ? masks : [];
   if (list.length > 50) throw new Error("A session file has 50 masks at most.");
   return list.map((m) => {
     const pattern = String(m?.pattern ?? "");
     if (pattern.length === 0 || pattern.length > 200) throw new Error("A mask pattern has 1 to 200 characters.");
-    return { re: new RegExp(pattern, /^[gimsu]*$/.test(m.flags ?? "") ? (m.flags ?? "g") : "g"), replace: String(m.replace ?? "").slice(0, 200) };
+    return { re: new RegExp(pattern, /^[gimsu]*$/.test(String(m.flags ?? "")) ? String(m.flags ?? "g") : "g"), replace: String(m.replace ?? "").slice(0, 200) };
   });
 }
-function masked(value, masks) {
+function masked(value: unknown, masks: Array<{ re: RegExp; replace: string }>): unknown {
   if (typeof value === "string") return masks.reduce((text, m) => text.replace(m.re, m.replace), value.slice(0, 20_000));
   if (Array.isArray(value)) return value.map((v) => masked(v, masks));
-  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((k) => [k, masked(value[k], masks)]));
+  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((k) => [k, masked((value as Record<string, unknown>)[k], masks)]));
   return value;
 }
 
 /** The id of a message of one direction, counted from the end of the chat. 0: the last one. */
-function idBack(sandbox, waId, dir, back) {
-  const list = sandbox.contact(waId).messages.filter((m) => m.dir === dir);
+function idBack(sandbox: Sandbox, waId: string, dir: "in" | "out", back: unknown): string {
+  const list = sandbox.contact(waId)!.messages.filter((m) => m.dir === dir);
   const found = list[list.length - 1 - (Number(back) || 0)];
   if (!found) throw new Error(`The chat has no message ${Number(back) || 0} from the end.`);
   return found.id;
 }
 
 /** Does one recorded action as the contact `waId`. */
-export async function perform(sandbox, waId, action) {
-  const a = action ?? {};
-  const quote = a.quote !== undefined ? idBack(sandbox, waId, "out", a.quote) : undefined;
+export async function perform(sandbox: Sandbox, waId: string | null, action: Action | null | undefined): Promise<unknown> {
+  // No action: an empty object, which ends at the "Unknown action" error.
+  const a = action ?? ({} as Action);
+  // A step with no contact gets the error of the call that needs one.
+  const id = waId as string;
+  const quote = a.quote !== undefined ? idBack(sandbox, id, "out", a.quote) : undefined;
   if (a.type === "advance") return sandbox.advanceClock((Number(a.hours) || 0) * 3600_000);
-  if (a.type === "text") return sandbox.contactSends(waId, { type: "text", text: a.text, replyTo: quote });
+  if (a.type === "text") return sandbox.contactSends(id, { type: "text", text: a.text, replyTo: quote });
   if (a.type === "button") {
-    const from = [...sandbox.contact(waId).messages].reverse().find((m) => m.dir === "out" && m.buttons?.some((b) => b.title === a.title));
+    const from = [...sandbox.contact(id)!.messages].reverse().find((m) => m.dir === "out" && m.buttons?.some((b) => b.title === a.title));
     if (!from) throw new Error(`No message of the business has the button "${a.title}".`);
-    const button = from.buttons.find((b) => b.title === a.title);
-    return sandbox.contactSends(waId, { type: "button", id: button.id, title: button.title, contextId: from.id });
+    const button = from.buttons!.find((b) => b.title === a.title);
+    return sandbox.contactSends(id, { type: "button", id: button!.id, title: button!.title, contextId: from.id });
   }
   if (["image", "video", "audio", "document"].includes(a.type)) {
     const bytes = a.data ? Buffer.from(a.data, "base64") : Buffer.alloc(Math.max(1, Math.min(Number(a.size) || 1, 1024)), 1);
     const file = sandbox.addMedia(bytes, a.mime);
-    return sandbox.contactSends(waId, { type: a.type, mediaId: file.id, caption: a.caption, filename: a.filename, voice: a.voice, replyTo: quote });
+    return sandbox.contactSends(id, { type: a.type, mediaId: file.id, caption: a.caption, filename: a.filename, voice: a.voice, replyTo: quote });
   }
-  if (a.type === "reaction") return sandbox.contactSends(waId, { type: "reaction", messageId: idBack(sandbox, waId, "out", a.back), emoji: a.emoji });
-  if (a.type === "location") return sandbox.contactSends(waId, { ...a, replyTo: quote });
-  if (a.type === "unsupported") return sandbox.contactSends(waId, { type: "unsupported" });
-  if (a.type === "delete") return sandbox.contactDeletes(waId, idBack(sandbox, waId, "in", a.back));
-  if (a.type === "block" || a.type === "unblock") return sandbox.setContact(waId, { blocked: a.type === "block" });
-  if (a.type === "close-window") return sandbox.closeWindow(waId);
+  if (a.type === "reaction") return sandbox.contactSends(id, { type: "reaction", messageId: idBack(sandbox, id, "out", a.back), emoji: a.emoji });
+  if (a.type === "location") return sandbox.contactSends(id, { ...a, replyTo: quote });
+  if (a.type === "unsupported") return sandbox.contactSends(id, { type: "unsupported" });
+  if (a.type === "delete") return sandbox.contactDeletes(id, idBack(sandbox, id, "in", a.back));
+  if (a.type === "block" || a.type === "unblock") return sandbox.setContact(id, { blocked: a.type === "block" });
+  if (a.type === "close-window") return sandbox.closeWindow(id);
   throw new Error(`Unknown action "${a.type}".`);
 }
 
@@ -88,14 +93,14 @@ export async function perform(sandbox, waId, action) {
  * - pace: "answers" (default) does each action as soon as the expected messages are there. "recorded" keeps the pauses of the record.
  * The result: { ok, steps, compared, differences: [{ step, contact, kind, expected?, got?, message? }], ms }.
  */
-export async function replay(sandbox, session, options = {}) {
+export async function replay(sandbox: Sandbox, session: Session, options: ReplayOptions = {}): Promise<ReplayReport> {
   if (!session || session.format !== SESSION_FORMAT || !Array.isArray(session.steps)) throw new Error("This is not a session file of wa-cloud-simulator.");
   const timeoutMs = Number(options.timeoutMs ?? 10_000);
   const settleMs = Number(options.settleMs ?? 400);
   const masks = compile(session.masks ?? DEFAULT_MASKS);
   const started = Date.now();
-  const ids = new Map(), names = new Map(), cursor = new Map(), pending = new Map();
-  const outs = (key) => sandbox.contact(ids.get(key)).messages.filter((m) => m.dir === "out");
+  const ids = new Map<string, string>(), names = new Map<string, string>(), cursor = new Map<string, number>(), pending = new Map<string, Array<{ step: number; expect: Shape }>>();
+  const outs = (key: string) => sandbox.contact(ids.get(key))!.messages.filter((m) => m.dir === "out");
 
   for (const c of session.contacts ?? []) {
     const contact = sandbox.contact(c.waId) ?? sandbox.addContact({ name: c.name, waId: c.waId });
@@ -105,11 +110,11 @@ export async function replay(sandbox, session, options = {}) {
     pending.set(c.key, []);
   }
 
-  const differences = [];
+  const differences: Difference[] = [];
   let compared = 0;
-  async function settle(key, last) {
-    const want = pending.get(key);
-    const start = cursor.get(key);
+  async function settle(key: string, last: boolean) {
+    const want = pending.get(key)!;
+    const start = cursor.get(key)!;
     if (want.length > 0) await sandbox.waitFor(() => outs(key).length >= start + want.length, timeoutMs);
     if (last) await sleep(settleMs);
     const got = outs(key).slice(start);
@@ -132,7 +137,7 @@ export async function replay(sandbox, session, options = {}) {
     if (key && !ids.has(key)) throw new Error(`Step ${i + 1} names the contact "${key}", and the file does not have it.`);
     if (step.expect) {
       // A reaction of the business changes a message. It is not a row of the chat, and the replay does not compare it.
-      if (step.expect.type !== "reaction") pending.get(key).push({ step: i + 1, expect: step.expect });
+      if (step.expect.type !== "reaction") pending.get(key!)!.push({ step: i + 1, expect: step.expect });
       continue;
     }
     if (key) await settle(key, false);
@@ -140,9 +145,9 @@ export async function replay(sandbox, session, options = {}) {
     if (options.pace === "recorded") await sleep(Math.max(0, (Number(step.at) || 0) - before));
     before = Number(step.at) || 0;
     try {
-      await perform(sandbox, key ? ids.get(key) : null, step.do);
+      await perform(sandbox, key ? ids.get(key)! : null, step.do);
     } catch (error) {
-      differences.push({ step: i + 1, contact: key ? names.get(key) : "", kind: "action failed", message: String(error?.message ?? error) });
+      differences.push({ step: i + 1, contact: key ? names.get(key) : "", kind: "action failed", message: String((error as ErrorLike)?.message ?? error) });
     }
   }
   for (const k of ids.keys()) await settle(k, true);
@@ -150,7 +155,7 @@ export async function replay(sandbox, session, options = {}) {
 }
 
 /** The result of a replay as text. */
-export function formatReport(report) {
+export function formatReport(report: ReplayReport): string {
   const lines = [`${report.ok ? "Same" : "DIFFERENT"}: ${report.compared} messages of the business compared, ${report.differences.length} differences, ${report.ms} ms.`];
   for (const d of report.differences) {
     lines.push(`- Step ${d.step}, ${d.contact || "the sandbox"}: ${d.kind}${d.message ? `: ${d.message}` : ""}`);

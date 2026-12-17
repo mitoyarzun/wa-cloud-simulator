@@ -6,8 +6,8 @@
 //
 // starts the sandbox and this bot together. To start the two by hand:
 //
-//   node examples/demo-bot.mjs
-//   node bin/wa-cloud-simulator.mjs --webhook-url "http://localhost:8787/webhook" --app-secret "demo-secret"
+//   node dist/examples/demo-bot.js
+//   node dist/bin/wa-cloud-simulator.js --webhook-url "http://localhost:8787/webhook" --app-secret "demo-secret"
 //
 // Then open http://localhost:8790, add a contact and send "hi".
 
@@ -23,9 +23,9 @@ const TOKEN = process.env.WA_TOKEN ?? "demo-token";
 /** The pause before an answer, so that the typing indicator shows. */
 const PAUSE_MS = Number(process.env.DEMO_PAUSE_MS ?? 900);
 
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-async function graph(body) {
+async function graph(body: Record<string, unknown>) {
   const res = await fetch(`${GRAPH}/v27.0/${PHONE_ID}/messages`, {
     method: "POST",
     headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
@@ -34,21 +34,29 @@ async function graph(body) {
   if (!res.ok) console.error("Graph error", res.status, await res.text());
 }
 
-const text = (to, body) => graph({ to, type: "text", text: { body } });
-const buttons = (to, body, list) =>
+const text = (to: string, body: string) => graph({ to, type: "text", text: { body } });
+const buttons = (to: string, body: string, list: [id: string, title: string][]) =>
   graph({
     to,
     type: "interactive",
     interactive: { type: "button", body: { text: body }, action: { buttons: list.map(([id, title]) => ({ type: "reply", reply: { id, title } })) } },
   });
 
-async function answer(message) {
+/** The parts of an incoming message that the bot reads. */
+interface IncomingMessage {
+  id: string;
+  from: string;
+  type: string;
+  interactive?: { button_reply: { id: string } };
+}
+
+async function answer(message: IncomingMessage) {
   const to = message.from;
   await graph({ status: "read", message_id: message.id, typing_indicator: { type: "text" } });
   await sleep(PAUSE_MS);
 
   if (message.type === "interactive") {
-    const id = message.interactive.button_reply.id;
+    const id = message.interactive!.button_reply.id;
     if (id === "book") return buttons(to, "For how many people?", [["size-2", "2 people"], ["size-4", "4 people"], ["size-6", "6 people"]]);
     if (id === "hours") return text(to, "Harbor Kitchen is open from Tuesday to Sunday, 12:00 to 23:00.");
     if (id === "menu") {
@@ -68,14 +76,14 @@ async function answer(message) {
   return buttons(to, "Welcome to Harbor Kitchen. What do you want to do?", [["book", "Book a table"], ["hours", "Opening hours"], ["menu", "See the menu"]]);
 }
 
-function signed(raw, header) {
+function signed(raw: Buffer, header: string | string[] | undefined) {
   const expected = Buffer.from(`sha256=${createHmac("sha256", SECRET).update(raw).digest("hex")}`);
   const given = Buffer.from(String(header ?? ""));
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 /** Meta can send a webhook two times. The bot answers each message one time. */
-const seen = new Set();
+const seen = new Set<string>();
 
 createServer(async (req, res) => {
   if (req.method !== "POST" || req.url !== "/webhook") return res.writeHead(404).end();
@@ -85,7 +93,8 @@ createServer(async (req, res) => {
   if (!signed(raw, req.headers["x-hub-signature-256"])) return res.writeHead(401).end("bad signature");
   // Answer 200 first: Meta sends the webhook again when the answer is slow.
   res.writeHead(200).end("ok");
-  for (const entry of JSON.parse(raw).entry ?? []) {
+  const webhook = JSON.parse(raw.toString()) as { entry?: { changes?: { value: { messages?: IncomingMessage[] } }[] }[] };
+  for (const entry of webhook.entry ?? []) {
     for (const change of entry.changes ?? []) {
       for (const message of change.value.messages ?? []) {
         if (seen.has(message.id)) continue;

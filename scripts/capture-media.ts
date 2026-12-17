@@ -4,10 +4,10 @@
 //
 // CAUTION: this script resets the sandbox that it uses. Start a separate sandbox for it:
 //
-//   PORT=8893 WA_API_BASE="http://localhost:8891" node examples/demo-bot.mjs
-//   node bin/wa-cloud-simulator.mjs --port 8891 --webhook-url "http://localhost:8893/webhook" \
+//   PORT=8893 WA_API_BASE="http://localhost:8891" node dist/examples/demo-bot.js
+//   node dist/bin/wa-cloud-simulator.js --port 8891 --webhook-url "http://localhost:8893/webhook" \
 //     --app-secret "demo-secret" --no-autosave
-//   PLAYWRIGHT="/path/to/node_modules/playwright/index.mjs" node scripts/capture-media.mjs "http://localhost:8891"
+//   PLAYWRIGHT="/path/to/node_modules/playwright/index.mjs" node dist/scripts/capture-media.js "http://localhost:8891"
 //
 // A second word makes only one part: pictures, wall or video.
 //
@@ -15,37 +15,74 @@
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { connect } from "../src/client.mjs";
+import { join } from "node:path";
+import { connect } from "../src/client.js";
+import { ROOT } from "../src/root.js";
+
+// Playwright is not a dependency of this package. These interfaces name only what this script uses.
+interface Locator {
+  click(): Promise<void>;
+  hover(): Promise<void>;
+  pressSequentially(text: string, options?: { delay?: number }): Promise<void>;
+  getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
+  getByText(text: string): Locator;
+  locator(selector: string): Locator;
+  first(): Locator;
+  last(): Locator;
+  nth(index: number): Locator;
+  waitFor(): Promise<void>;
+}
+interface Page {
+  goto(url: string): Promise<unknown>;
+  locator(selector: string): Locator;
+  getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
+  setViewportSize(size: { width: number; height: number }): Promise<void>;
+  screenshot(options: { path: string }): Promise<unknown>;
+  addInitScript(script: () => void): Promise<void>;
+}
+interface BrowserContext {
+  newPage(): Promise<Page>;
+  close(): Promise<void>;
+}
+interface Browser {
+  newContext(options: Record<string, unknown>): Promise<BrowserContext>;
+  close(): Promise<void>;
+}
+interface Playwright {
+  chromium: { launch(options: { executablePath?: string }): Promise<Browser> };
+}
+
+// The function of `addInitScript` runs in the browser. These declarations name the parts of the page that it uses.
+declare const document: { createElement(tag: string): { style: { cssText: string; left: string; top: string } }; documentElement: { append(node: unknown): void } };
+declare function addEventListener(type: string, listener: (event: { clientX: number; clientY: number }) => void, capture?: boolean): void;
 
 const BASE = process.argv[2];
 if (!BASE) {
   console.error("Give the address of a sandbox that this script can reset. See the top of this file.");
   process.exit(1);
 }
-const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "docs", "media");
+const OUT = join(ROOT, "docs", "media");
 const only = process.argv[3] ?? "all";
-const { chromium } = await import(process.env.PLAYWRIGHT ?? "playwright");
+const { chromium } = (await import(process.env.PLAYWRIGHT ?? "playwright")) as Playwright;
 
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-const api = (path, body) => fetch(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const api = (path: string, body?: unknown) => fetch(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
 const PEOPLE = ["Alice Carter, 14155550101", "Ben Stone, 12125550102", "Chloe Reed, 12065550103", "Daniel Evans, 13125550104"];
 
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 
 /** The actions of one contact in its chat window. */
-function chat(page, name, typeDelay = 0) {
+function chat(page: Page, name: string, typeDelay = 0) {
   const win = page.locator(`article.win[aria-label="Chat of ${name}"]`);
   return {
     win,
-    async say(text) {
+    async say(text: string) {
       await win.locator("textarea").click();
       await win.locator("textarea").pressSequentially(text, { delay: typeDelay });
       await win.getByRole("button", { name: "Send", exact: true }).click();
     },
-    async tap(title) {
+    async tap(title: string) {
       await win.locator(".msgs").getByRole("button", { name: title, exact: true }).last().click();
     },
     async photo() {
@@ -53,11 +90,11 @@ function chat(page, name, typeDelay = 0) {
       await page.getByRole("button", { name: "Fake photo", exact: true }).click();
     },
     /** Waits for a message of the business with this text. */
-    heard: (text) => win.locator(".msgs").getByText(text).last().waitFor(),
+    heard: (text: string) => win.locator(".msgs").getByText(text).last().waitFor(),
   };
 }
 
-async function addPeople(page, people, typeDelay = 0) {
+async function addPeople(page: Page, people: string[], typeDelay = 0) {
   await page.locator("#b-add").click();
   await page.locator("#add-list").pressSequentially(people.join("\n"), { delay: typeDelay });
   await page.locator("#d-add").getByRole("button", { name: "Add", exact: true }).click();
@@ -92,7 +129,7 @@ if (only === "all" || only === "pictures") {
   await daniel.heard("menu of this week");
   await sleep(600);
 
-  const shot = async (name, width, height) => {
+  const shot = async (name: string, width: number, height: number) => {
     await page.setViewportSize({ width, height });
     await sleep(500);
     await page.screenshot({ path: join(OUT, `${name}.png`) });
@@ -133,12 +170,12 @@ if (only === "all" || only === "wall") {
   const OPEN = ["Hi, do you have a table for tonight?", "hello", "Good morning", "Are you open on Sunday?", "Hi! Is the terrace open?", "Can I see the menu?"];
   // Each contact takes one of these ways through the bot, so that the windows differ.
   const WAYS = [
-    async (who) => { await wa.tap(who, "Book a table"); await wa.tap(who, "4 people"); },
-    async (who) => { await wa.tap(who, "Opening hours"); },
-    async (who) => { await wa.tap(who, "See the menu"); },
-    async (who) => { await wa.tap(who, "Book a table"); await wa.tap(who, "2 people"); },
-    async (who) => { await wa.sendLocation(who, 37.8083, -122.4156); },
-    async (who) => { await wa.tap(who, "Book a table"); await wa.tap(who, "6 people"); await wa.send(who, "Thank you!"); },
+    async (who: string) => { await wa.tap(who, "Book a table"); await wa.tap(who, "4 people"); },
+    async (who: string) => { await wa.tap(who, "Opening hours"); },
+    async (who: string) => { await wa.tap(who, "See the menu"); },
+    async (who: string) => { await wa.tap(who, "Book a table"); await wa.tap(who, "2 people"); },
+    async (who: string) => { await wa.sendLocation(who, 37.8083, -122.4156); },
+    async (who: string) => { await wa.tap(who, "Book a table"); await wa.tap(who, "6 people"); await wa.send(who, "Thank you!"); },
     async () => {},
   ];
   const numbers = FIRST.map((_, i) => `1${AREAS[i % AREAS.length]}55501${String(i + 1).padStart(2, "0")}`);
@@ -182,7 +219,7 @@ if (only === "all" || only === "video") {
   await page.locator("#b-add2").waitFor();
   /** The time in the video when the page is ready. ffmpeg cuts the part before it. */
   const lead = (Date.now() - started) / 1000;
-  const click = async (locator) => { await locator.hover(); await sleep(350); await locator.click(); };
+  const click = async (locator: Locator) => { await locator.hover(); await sleep(350); await locator.click(); };
   await sleep(900);
 
   await click(page.locator("#b-add2"));
@@ -230,7 +267,7 @@ if (only === "all" || only === "video") {
   await sleep(2200);
   await context.close();
 
-  const webm = join(tmp, readdirSync(tmp).find((file) => file.endsWith(".webm")));
+  const webm = join(tmp, readdirSync(tmp).find((file) => file.endsWith(".webm"))!);
   const cut = ["-y", "-loglevel", "error", "-ss", lead.toFixed(2), "-i", webm];
   execFileSync("ffmpeg", [...cut, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24", "-movflags", "+faststart", join(OUT, "demo.mp4")]);
   // GitHub plays a GIF in a README of a repository. It does not play a video file of the repository there.

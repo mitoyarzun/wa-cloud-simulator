@@ -1,16 +1,17 @@
 // The request lint: warnings for a send request that the sandbox accepts, but that is wrong, risky or
 // different from the documents. A warning does not stop the message.
 
-import { LIMITS } from "./meta.mjs";
+import { LIMITS } from "./meta.js";
+import type { Json, Warning } from "./types.js";
 
 const TOP_FIELDS = new Set(["messaging_product", "recipient_type", "to", "type", "context", "biz_opaque_callback_data", "status", "message_id", "typing_indicator",
   "text", "interactive", "image", "video", "audio", "document", "sticker", "template", "reaction", "location", "contacts"]);
 const URL_IN_TEXT = /https?:\/\/\S+/i;
 
 /** `body` is the JSON of `POST /<phone number id>/messages`. */
-export function lint(body) {
-  const out = [];
-  const warn = (field, message) => out.push({ field, message });
+export function lint(body: Json): Warning[] {
+  const out: Warning[] = [];
+  const warn = (field: string, message: string) => out.push({ field, message });
   if (!body || typeof body !== "object") return out;
 
   for (const key of Object.keys(body)) if (!TOP_FIELDS.has(key)) warn(key, `The documents do not name the field "${key}".`);

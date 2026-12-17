@@ -4,8 +4,10 @@
 // docs/COVERAGE.md has the sources.
 
 import { createHmac, randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 
-import { messageWire, metaProvider, statusWire } from "./meta.mjs";
+import { messageWire, metaProvider, statusWire } from "./meta.js";
+import type { Contact, Json, MessageRecord, MetaProvider, ProviderContext } from "../types.js";
 
 /** The event name of a webhook. A symbol key does not go into the JSON body: Kapso sends the name in a header. */
 const EVENT = Symbol("event");
@@ -13,24 +15,24 @@ const MEDIA_TYPES = ["image", "video", "audio", "document"];
 const KEEP = 2000;
 
 /** `kind`: "kapso" for the webhooks of Kapso, "meta" for the Meta payload that Kapso forwards. */
-export function kapsoProvider(kind = "kapso") {
+export function kapsoProvider(kind: "kapso" | "meta" = "kapso"): MetaProvider {
   let webhookKind = kind;
   let webhookId = randomUUID();
   /** The send bodies and the status history of the last messages. Kapso puts them into each status webhook. */
-  const bodies = new Map();
-  const history = new Map();
-  const keep = (map, id, value) => {
+  const bodies = new Map<string, { type: string; part: Json }>();
+  const history = new Map<string, Json[]>();
+  const keep = <V>(map: Map<string, V>, id: string, value: V) => {
     map.set(id, value);
-    while (map.size > KEEP) map.delete(map.keys().next().value);
+    while (map.size > KEEP) map.delete(map.keys().next().value!);
   };
 
-  const key = (req) => String(req.headers["x-api-key"] ?? "").trim() !== "" || /^Bearer \S+/.test(req.headers.authorization ?? "");
-  const flat = (status, error, code) => ({ status, json: { error, ...(code ? { code } : {}) } });
+  const key = (req: IncomingMessage) => String(req.headers["x-api-key"] ?? "").trim() !== "" || /^Bearer \S+/.test(req.headers.authorization ?? "");
+  const flat = (status: number, error: string, code?: number) => ({ status, json: { error, ...(code ? { code } : {}) } });
   /** Kapso has three time forms. This is the one with an offset, and `micro` is the one with microseconds. */
-  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, "+00:00");
-  const micro = (ms) => (ms ? new Date(ms).toISOString().replace(/\.(\d+)Z$/, ".$1000Z") : null);
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "+00:00");
+  const micro = (ms: number | undefined) => (ms ? new Date(ms).toISOString().replace(/\.(\d+)Z$/, ".$1000Z") : null);
 
-  function conversation(ctx, contact, full) {
+  function conversation(ctx: ProviderContext, contact: Contact, full: boolean) {
     const last = contact.messages.at(-1);
     const first = contact.messages[0];
     const lastOut = contact.messages.findLast((m) => m.dir === "out");
@@ -60,10 +62,10 @@ export function kapsoProvider(kind = "kapso") {
         : {}),
     };
   }
-  const event = (name, body) => Object.defineProperty(body, EVENT, { value: name });
+  const event = <T extends object>(name: string, body: T) => Object.defineProperty(body, EVENT, { value: name });
 
   /** A message of the business in the Meta form, from the send body when the sandbox has it. */
-  function outbound(ctx, record, contact) {
+  function outbound(ctx: ProviderContext, record: MessageRecord, contact: Contact) {
     const sent = bodies.get(record.id);
     const type = sent?.type ?? (record.type === "button" ? "interactive" : record.type);
     return { id: record.id, timestamp: String(Math.floor(record.at / 1000)), type, to: contact.waId, ...(sent ? { [sent.type]: sent.part } : record.text ? { text: { body: record.text } } : {}) };
@@ -104,7 +106,7 @@ export function kapsoProvider(kind = "kapso") {
     },
 
     async routes(ctx, { req, res, url, path, method }) {
-      const reply = (status, json) => { ctx.send(res, status, json); return true; };
+      const reply = (status: number, json: unknown) => { ctx.send(res, status, json); return true; };
 
       // The bytes of a media file. The token in the address is the key.
       if (path === "/meta/whatsapp/media_download" && method === "GET") {
@@ -128,7 +130,7 @@ export function kapsoProvider(kind = "kapso") {
       if (hooks[1] !== cfg.phoneNumberId) return reply(404, { error: "Phone number not found" });
       if (method === "GET") return reply(200, hooks[2] ? { data: view() } : { data: [view()] });
       if (method === "POST" && !hooks[2]) {
-        let body;
+        let body: Json;
         try {
           body = (await ctx.jsonBody(req)).whatsapp_webhook ?? {};
         } catch {
@@ -166,18 +168,18 @@ export function kapsoProvider(kind = "kapso") {
     if (webhookKind === "meta") return meta.inbound(ctx, e);
     const wire = messageWire(ctx, e);
     const media = MEDIA_TYPES.includes(e.type);
-    const address = media ? `${ctx.origin()}/media/${e.file.id}` : null;
+    const address = media ? `${ctx.origin()}/media/${e.file!.id}` : null;
     const kapso = {
       direction: "inbound",
       status: "received",
       processing_status: "pending",
       origin: "cloud_api",
       has_media: media,
-      ...(e.text || e.caption || e.button ? { content: e.text ?? e.caption ?? e.button.title } : {}),
+      ...(e.text || e.caption || e.button ? { content: e.text ?? e.caption ?? e.button!.title } : {}),
       ...(media
         ? {
             media_url: address,
-            media_data: { url: address, filename: e.filename ?? `${e.file.id}.${e.file.mime.split("/")[1] ?? "bin"}`, content_type: e.file.mime, byte_size: e.file.bytes.length },
+            media_data: { url: address, filename: e.filename ?? `${e.file!.id}.${e.file!.mime.split("/")[1] ?? "bin"}`, content_type: e.file!.mime, byte_size: e.file!.bytes.length },
             ...(e.caption ? { message_type_data: { caption: e.caption } } : {}),
           }
         : {}),
@@ -186,8 +188,10 @@ export function kapsoProvider(kind = "kapso") {
     const first = e.contact.messages.length === 0;
     const talk = conversation(ctx, e.contact, true);
     if (e.type !== "reaction") {
-      talk.kapso.messages_count += 1;
-      Object.assign(talk.kapso, { last_message_id: e.id, last_message_type: wire.type, last_message_timestamp: micro(ctx.now()), last_message_text: e.text ?? e.caption ?? e.button?.title ?? null, last_inbound_at: micro(ctx.now()) });
+      // A full conversation always has the kapso part.
+      const summary = talk.kapso!;
+      summary.messages_count += 1;
+      Object.assign(summary, { last_message_id: e.id, last_message_type: wire.type, last_message_timestamp: micro(ctx.now()), last_message_text: e.text ?? e.caption ?? e.button?.title ?? null, last_inbound_at: micro(ctx.now()) });
       talk.last_active_at = iso(ctx.now());
       if (first) talk.created_at = iso(ctx.now());
     }

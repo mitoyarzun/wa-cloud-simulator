@@ -21,7 +21,7 @@ npx wa-cloud-simulator demo
 ```
 
 Open `http://localhost:8790` and send "hi" as a contact. The command starts the sandbox, two contacts and an
-example bot: a restaurant that takes a booking. The bot is one file, `examples/demo-bot.mjs`. It checks the
+example bot: a restaurant that takes a booking. The bot is one file, `examples/demo-bot.ts`. It checks the
 signature of each webhook and answers with text and buttons.
 
 ## Start with your bot
@@ -31,7 +31,8 @@ npx wa-cloud-simulator --webhook-url "http://localhost:8787/webhook" --app-secre
 ```
 
 After `npm install --save-dev wa-cloud-simulator`, the short command `wacs` does the same in a package script.
-In a clone of the repository, use `node bin/wa-cloud-simulator.mjs`.
+In a clone of the repository, run `npm install` and `npm run build` one time, then use
+`node dist/bin/wa-cloud-simulator.js`. Run `npm run build` again after each change of the code.
 
 Open `http://localhost:8790`. In your bot, replace `https://graph.facebook.com` with
 `http://localhost:8790`. Keep the version and the path: `http://localhost:8790/v27.0/<phone number id>/messages`.
@@ -420,7 +421,7 @@ npm test
 
 ## Pictures and video of this file
 
-`scripts/capture-media.mjs` makes the files in `docs/media` again after a change of the page. It needs Playwright
+`scripts/capture-media.ts` (run it as `node dist/scripts/capture-media.js` after a build) makes the files in `docs/media` again after a change of the page. It needs Playwright
 and ffmpeg, which are not dependencies of the package. The top of the script has the commands.
 
 ## Contributions
@@ -428,8 +429,10 @@ and ffmpeg, which are not dependencies of the package. The top of the script has
 Patches are welcome. Open an issue or a pull request at
 [github.com/mitoyarzun/wa-cloud-simulator](https://github.com/mitoyarzun/wa-cloud-simulator).
 
+- The code is strict TypeScript. `npm test` builds it and runs the tests; `npm run typecheck` only checks the types.
+  CI runs the two on each pull request.
 - Run `npm test` before a pull request. Add a test for each change of behavior.
-- Add no runtime dependency. The sandbox runs with Node only.
+- Add no runtime dependency. The sandbox runs with Node only. TypeScript is a development dependency.
 - Add a line to [CHANGELOG.md](CHANGELOG.md) for each change that a user can see. A new version number
   needs its own section there; a test checks it.
 - For a change of a payload, give the address of the Meta page that shows it, and update `docs/COVERAGE.md`.

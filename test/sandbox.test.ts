@@ -2,13 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NAME_SETS, createSandbox } from "../src/sandbox.mjs";
+import { ROOT } from "../src/root.js";
+import { NAME_SETS, createSandbox } from "../src/sandbox.js";
+import type { Json, SandboxOptions } from "../src/types.js";
+
+/** A webhook that the fake app got. */
+interface Hook { url: string; signature: string; raw: string; json: Json }
 
 /** A sandbox on a free port, with a fake app that records each webhook. */
-async function start(options = {}) {
-  const hooks = [];
+async function start(options: SandboxOptions = {}) {
+  const hooks: Hook[] = [];
   let clock = 1_800_000_000_000;
   const sandbox = createSandbox({
     appSecret: "secret",
@@ -20,16 +26,16 @@ async function start(options = {}) {
     },
     ...options,
   });
-  await new Promise((resolve) => sandbox.server.listen(0, "127.0.0.1", resolve));
-  const base = `http://127.0.0.1:${sandbox.server.address().port}`;
-  const graph = (path, body, token = "Bearer t") =>
+  await new Promise<void>((resolve) => sandbox.server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(sandbox.server.address() as AddressInfo).port}`;
+  const graph = (path: string, body?: Json, token = "Bearer t") =>
     fetch(`${base}/v25.0/${path}`, { method: body ? "POST" : "GET", headers: { authorization: token, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
-  return { sandbox, hooks, base, graph, settle, advance: (ms) => (clock += ms), stop: () => new Promise((resolve) => sandbox.server.close(resolve)) };
+  return { sandbox, hooks, base, graph, settle, advance: (ms: number) => (clock += ms), stop: () => new Promise((resolve) => sandbox.server.close(resolve)) };
 }
 
 const PHONE = "100000000000001";
-const value = (hook) => hook.json.entry[0].changes[0].value;
+const value = (hook: Hook | undefined): Json => hook!.json.entry[0].changes[0].value;
 
 test("a text of a contact arrives as a signed webhook", async () => {
   const t = await start();
@@ -52,7 +58,7 @@ test("the business answers inside the window, and the statuses follow", async ()
   await t.sandbox.contactSends("14155550101", { type: "text", text: "hi" });
   const res = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "text", text: { body: "Listo" } });
   assert.equal(res.status, 200);
-  const json = await res.json();
+  const json = (await res.json()) as Json;
   assert.equal(json.contacts[0].wa_id, "14155550101");
   assert.match(json.messages[0].id, /^wamid\./);
   await t.settle();
@@ -90,7 +96,7 @@ test("a tap on a reply button arrives as an interactive message with its context
   t.sandbox.addContact({ waId: "14155550101" });
   await t.sandbox.contactSends("14155550101", { type: "text", text: "hi" });
   const res = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", recipient_type: "individual", to: "14155550101", type: "interactive", interactive: { type: "button", body: { text: "Are you coming?" }, action: { buttons: [{ type: "reply", reply: { id: "yes", title: "Going" } }, { type: "reply", reply: { id: "no", title: "Not going" } }] } } });
-  const sent = (await res.json()).messages[0].id;
+  const sent = ((await res.json()) as Json).messages[0].id;
   await t.settle();
   await t.sandbox.contactSends("14155550101", { type: "button", id: "yes", title: "Going", contextId: sent });
   const message = value(t.hooks.at(-1)).messages[0];
@@ -109,7 +115,7 @@ test("the send request is checked: token, line, buttons", async () => {
   const four = [1, 2, 3, 4].map((n) => ({ type: "reply", reply: { id: `b${n}`, title: `B${n}` } }));
   const res = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "interactive", interactive: { type: "button", body: { text: "x" }, action: { buttons: four } } });
   assert.equal(res.status, 400);
-  assert.equal((await res.json()).error.code, 100);
+  assert.equal(((await res.json()) as Json).error.code, 100);
   await t.stop();
 });
 
@@ -121,7 +127,7 @@ test("a picture of a contact downloads in two steps", async () => {
   const image = value(t.hooks[0]).messages[0];
   assert.equal(image.type, "image");
   assert.equal(image.image.caption, "foto");
-  const info = await (await t.graph(image.image.id)).json();
+  const info = (await (await t.graph(image.image.id)).json()) as Json;
   assert.equal(info.mime_type, "image/jpeg");
   assert.equal(info.file_size, 9);
   const bytes = await (await fetch(info.url, { headers: { authorization: "Bearer t" } })).text();
@@ -131,10 +137,10 @@ test("a picture of a contact downloads in two steps", async () => {
 
 test("mark as read with the typing indicator, and many contacts at one time", async () => {
   const t = await start();
-  const made = await (await fetch(`${t.base}/api/contacts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ names: ["Alice", "Ben", "Chloe"], prefix: "549" }) })).json();
+  const made = (await (await fetch(`${t.base}/api/contacts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ names: ["Alice", "Ben", "Chloe"], prefix: "549" }) })).json()) as Json;
   assert.equal(made.contacts.length, 3);
-  assert.ok(made.contacts.every((id) => id.startsWith("549")));
-  const sent = await (await fetch(`${t.base}/api/broadcast`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "PARTY10" }) })).json();
+  assert.ok(made.contacts.every((id: string) => id.startsWith("549")));
+  const sent = (await (await fetch(`${t.base}/api/broadcast`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "PARTY10" }) })).json()) as Json;
   assert.equal(sent.sent, 3);
   assert.equal(t.hooks.length, 3);
   const id = value(t.hooks[0]).messages[0].id;
@@ -154,8 +160,8 @@ test("a chat link opens the interface with the text", async () => {
 
 test("many contacts with a name and a number each, and no contact when one number is wrong", async () => {
   const t = await start();
-  const post = (body) => fetch(`${t.base}/api/contacts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const made = await (await post({ contacts: [{ name: "Alice Carter", waId: "14155550101" }, { name: "Ben Stone" }, { waId: "14155550102" }], prefix: "549" })).json();
+  const post = (body: Json) => fetch(`${t.base}/api/contacts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const made = (await (await post({ contacts: [{ name: "Alice Carter", waId: "14155550101" }, { name: "Ben Stone" }, { waId: "14155550102" }], prefix: "549" })).json()) as Json;
   assert.equal(made.contacts.length, 3);
   assert.equal(made.contacts[0], "14155550101");
   assert.ok(made.contacts[1].startsWith("549"));
@@ -189,9 +195,9 @@ test("a burst of contacts sends a limited number of webhooks at one time", async
       return new Response("ok");
     },
   });
-  const post = (path, body) => fetch(`${t.base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const post = (path: string, body: Json) => fetch(`${t.base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   await post("/api/contacts", { count: 9 });
-  assert.equal((await (await post("/api/broadcast", { text: "hi" })).json()).sent, 9);
+  assert.equal(((await (await post("/api/broadcast", { text: "hi" })).json()) as Json).sent, 9);
   assert.equal(most, 2);
   most = 0;
   assert.deepEqual(await (await post("/api/config", { concurrency: 0 })).json(), { concurrency: 0, autosave: false });
@@ -202,7 +208,7 @@ test("a burst of contacts sends a limited number of webhooks at one time", async
 
 test("the control API refuses a page of a different site and a foreign host name", async () => {
   const t = await start();
-  const post = (headers) => fetch(`${t.base}/api/contacts`, { method: "POST", headers, body: JSON.stringify({ count: 1 }) });
+  const post = (headers: Record<string, string>) => fetch(`${t.base}/api/contacts`, { method: "POST", headers, body: JSON.stringify({ count: 1 }) });
   assert.equal((await post({ origin: "https://example.com", "content-type": "text/plain" })).status, 403);
   assert.equal((await post({ origin: t.base })).status, 200);
   assert.equal((await post({})).status, 200);
@@ -232,8 +238,8 @@ test("autosave keeps the chats, the media, the prices and the clock between two 
   assert.deepEqual(snap.contacts.map((c) => [c.name, c.messages.length]), [["Alice", 1]]);
   assert.equal(snap.prices.rows[0].service, 0.02);
   assert.equal(snap.clockOffset, 3600_000);
-  await new Promise((resolve) => second.server.listen(0, "127.0.0.1", resolve));
-  const picture = await fetch(`http://127.0.0.1:${second.server.address().port}/media/${file.id}`);
+  await new Promise<void>((resolve) => second.server.listen(0, "127.0.0.1", resolve));
+  const picture = await fetch(`http://127.0.0.1:${(second.server.address() as AddressInfo).port}/media/${file.id}`);
   assert.equal(await picture.text(), "fake-jpeg");
   await new Promise((resolve) => second.server.close(resolve));
 
@@ -250,12 +256,12 @@ test("autosave keeps the chats, the media, the prices and the clock between two 
 });
 
 test("a random contact gets a name of the selected set", async () => {
-  const full = (key) => (name) => {
+  const full = (key: keyof typeof NAME_SETS) => (name: string) => {
     const [first, last] = name.split(" ");
     return NAME_SETS[key].first.includes(first) && NAME_SETS[key].last.includes(last);
   };
   const t = await start();
-  const post = (body) => fetch(`${t.base}/api/config`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const post = (body: Json) => fetch(`${t.base}/api/config`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   assert.equal(t.sandbox.snapshot().config.names, "en");
   assert.ok(Array.from({ length: 20 }, () => t.sandbox.addContact().name).every(full("en")));
   assert.equal((await post({ names: "es" })).status, 200);
@@ -278,7 +284,7 @@ test("a random number of country code 1 is in the 555-01XX range, and a differen
 
 test("a token protects the control API, and the Graph API stays open for the app", async () => {
   const t = await start({ token: "s3cret" });
-  const get = (path, headers = {}) => fetch(`${t.base}${path}`, { headers, redirect: "manual" });
+  const get = (path: string, headers: Record<string, string> = {}) => fetch(`${t.base}${path}`, { headers, redirect: "manual" });
   assert.equal((await get("/api/state")).status, 401);
   assert.equal((await get("/api/events")).status, 401);
   assert.equal((await get("/api/state", { authorization: "Bearer wrong" })).status, 401);
@@ -309,10 +315,8 @@ test("a token protects the control API, and the Graph API stays open for the app
 });
 
 test("the change log has a section for the version of the package, as its newest section", async () => {
-  const { readFileSync } = await import("node:fs");
-  const root = new URL("../", import.meta.url);
-  const { version } = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
-  const sections = [...readFileSync(new URL("CHANGELOG.md", root), "utf8").matchAll(/^## (\S+) \(\d{4}-\d{2}-\d{2}\)$/gm)];
+  const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string };
+  const sections = [...readFileSync(join(ROOT, "CHANGELOG.md"), "utf8").matchAll(/^## (\S+) \(\d{4}-\d{2}-\d{2}\)$/gm)];
   assert.ok(sections.length > 0, "CHANGELOG.md has no section of the form: ## 1.2.3 (2026-01-31)");
   assert.equal(sections[0][1], version, `Add a section for ${version} at the top of CHANGELOG.md.`);
 });

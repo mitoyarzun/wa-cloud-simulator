@@ -23,19 +23,36 @@
   "type": "module",
   "license": "MIT",
   "bin": {
-    "wa-cloud-simulator": "bin/wa-cloud-simulator.mjs",
-    "wacs": "bin/wa-cloud-simulator.mjs"
+    "wa-cloud-simulator": "dist/bin/wa-cloud-simulator.js",
+    "wacs": "dist/bin/wa-cloud-simulator.js"
   },
   "exports": {
-    ".": "./src/sandbox.mjs",
-    "./testing": "./src/testing.mjs",
-    "./session": "./src/session.mjs",
-    "./client": "./src/client.mjs",
-    "./mcp": "./src/mcp.mjs"
+    ".": {
+      "types": "./dist/src/sandbox.d.ts",
+      "default": "./dist/src/sandbox.js"
+    },
+    "./testing": {
+      "types": "./dist/src/testing.d.ts",
+      "default": "./dist/src/testing.js"
+    },
+    "./session": {
+      "types": "./dist/src/session.d.ts",
+      "default": "./dist/src/session.js"
+    },
+    "./client": {
+      "types": "./dist/src/client.d.ts",
+      "default": "./dist/src/client.js"
+    },
+    "./mcp": {
+      "types": "./dist/src/mcp.d.ts",
+      "default": "./dist/src/mcp.js"
+    }
   },
   "files": [
-    "bin",
-    "src",
+    "dist",
+    "!dist/test",
+    "!dist/scripts",
+    "pages/*.html",
     "docs",
     "examples",
     "CHANGELOG.md",
@@ -45,7 +62,14 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "node bin/wa-cloud-simulator.mjs",
-    "test": "node --test"
+    "build": "tsc -p . && tsc -p pages/tsconfig.ui.json && tsc -p pages/tsconfig.plain.json",
+    "typecheck": "tsc -p . --noEmit && tsc -p pages/tsconfig.ui.json --noEmit && tsc -p pages/tsconfig.plain.json --noEmit",
+    "start": "npm run build && node dist/bin/wa-cloud-simulator.js",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
   }
 }

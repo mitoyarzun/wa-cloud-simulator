@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wa-cloud-simulator</title>
+<style>
+:root{
+  --desk:#d5d1c8;--dot:#c6c1b6;--bar:#e9e6df;--ink:#1c2a27;--muted:#5c6965;--line:#c6c1b6;
+  --head:#0f5d4f;--head-ink:#fff;--head-muted:#b9dcd3;--wall:#e2dbce;--mine:#cbe8ba;--theirs:#f4f1ea;--doodle:#d0c7b6;--bubble-ink:#16211f;
+  --accent:#0b7a61;--badge:#12a15f;--badge-ink:#fff;--bad:#b93a27;--tick:#2a86cc;--shadow:0 10px 30px rgb(30 40 38 / .18);
+  color-scheme:light;
+}
+:root[data-theme=dark]{
+  --desk:#0b1416;--dot:#132124;--bar:#111e21;--ink:#e6eeec;--muted:#93a5a1;--line:#24373a;
+  --head:#17352f;--head-ink:#eef6f3;--head-muted:#9dbdb5;--wall:#0e1a1d;--mine:#0e5846;--theirs:#1b2c30;--bubble-ink:#e9f1ef;
+  --accent:#4fd1a5;--badge:#2fca84;--badge-ink:#04261a;--bad:#f08a7b;--tick:#6cc1ff;--shadow:0 12px 34px rgb(0 0 0 / .5);
+  color-scheme:dark;
+  --doodle:#1a2c30;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--desk);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+#bar,#desk,#dock{grid-column:1}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+
+/* The bar */
+#bar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:8px 14px;background:var(--bar);border-bottom:1px solid var(--line);position:relative;z-index:5}
+#bar h1{font-size:15px;margin:0;font-weight:650;letter-spacing:-.01em}
+.stat{color:var(--muted);font-size:13px;white-space:nowrap}
+#target{flex:1 1 0;min-width:90px;overflow:hidden;text-overflow:ellipsis}
+.stat b{color:var(--ink);font-weight:600}
+.grow{flex:1}
+.btn{background:none;border:1px solid var(--line);border-radius:7px;padding:5px 11px;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--badge-ink);font-weight:600}
+.btn.quiet{border-color:transparent;color:var(--muted)}
+.btn[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bar)}
+.seg{display:flex}
+.seg .btn{border-radius:0;margin-left:-1px}
+.seg .btn:first-child{border-radius:7px 0 0 7px;margin-left:0}
+.seg .btn:last-child{border-radius:0 7px 7px 0}
+.btn .ic{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;margin-right:5px}
+.btn[aria-pressed=true] .ic rect[fill]{fill:var(--ink)}
+@media (max-width:1500px){.seg .btn .lbl{display:none}.seg .btn .ic{margin-right:0}}
+.bad{color:var(--bad)}
+#b-log.failed::after{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bad);margin-left:6px;vertical-align:1px}
+#pending{background:var(--mine);color:var(--bubble-ink);border-radius:7px;padding:4px 10px;font-size:13px;max-width:44ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* The desk and the windows */
+#desk{position:relative;overflow:hidden;min-height:0;background-image:radial-gradient(var(--dot) 1px,transparent 1.4px);background-size:22px 22px}
+#desk.tile{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));grid-auto-rows:450px;gap:14px;padding:14px;overflow:auto;align-content:start}
+#empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;color:var(--muted);text-align:center;padding:24px}
+.win{--zoom:1;position:absolute;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;width:310px;height:470px;min-width:240px;min-height:260px;
+  background:var(--wall);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;resize:both;font-size:calc(14px * var(--zoom));outline:1px solid rgb(0 0 0 / .08);transition:box-shadow .15s}
+.win.focus{outline:2px solid var(--accent)}
+#desk.tile .win{position:relative!important;left:auto!important;top:auto!important;width:auto!important;height:auto!important;min-width:0;min-height:0;resize:none;z-index:auto!important}
+.wh{display:flex;align-items:center;gap:.6em;padding:.55em .5em .55em .7em;background:var(--head);color:var(--head-ink);cursor:grab;user-select:none;touch-action:none}
+#desk.tile .wh{cursor:default}
+.wh.drag{cursor:grabbing}
+.av{flex:none;width:2.4em;height:2.4em;border-radius:50%;display:grid;place-items:center;font-weight:650;font-size:.86em;color:#fff;background:hsl(var(--hue) 42% 42%)}
+.who{flex:1;min-width:0}
+.who div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who .nm{font-weight:600}
+.who .sub{font-size:.8em;color:var(--head-muted)}
+.pill{font-size:.72em;border:1px solid currentColor;border-radius:99px;padding:0 .5em;color:#ffd0c7;white-space:nowrap}
+.badge{flex:none;background:var(--badge);color:var(--badge-ink);border-radius:99px;min-width:1.55em;height:1.55em;padding:0 .4em;display:grid;place-items:center;font-weight:700;font-size:.78em}
+.ib{flex:none;background:none;border:0;border-radius:50%;width:2.1em;height:2.1em;display:grid;place-items:center;color:inherit;opacity:.85}
+.ib:hover{background:rgb(255 255 255 / .16);opacity:1}
+.ib svg{width:1.2em;height:1.2em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ib[aria-label="More actions"] svg{stroke-width:3.2}
+.msgs{background-image:var(--pattern);background-size:240px 240px;overflow:auto;padding:.8em .7em;display:flex;flex-direction:column;gap:.3em;min-height:0;overscroll-behavior:contain}
+.m{max-width:84%;padding:.42em .65em .3em;border-radius:.6em;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--bubble-ink);box-shadow:0 1px 1px rgb(0 0 0 / .08)}
+.m.in{align-self:flex-end;background:var(--mine);border-top-right-radius:.15em}
+.m.out{align-self:flex-start;background:var(--theirs);border-top-left-radius:.15em}
+.m.ghost{background:none;border:1px dashed var(--bad);box-shadow:none;color:var(--muted)}
+.m.new{animation:pop .22s cubic-bezier(.3,.7,.2,1.2)}
+@keyframes pop{from{transform:translateY(.6em) scale(.94);opacity:0}}
+.m img,.m video{display:block;max-width:100%;max-height:15em;border-radius:.4em;margin-bottom:.25em}
+.m .meta{font-size:.72em;color:var(--muted);margin-top:.15em;text-align:right}
+.m .meta .ticks{width:1.5em;height:1em;margin-left:.3em;vertical-align:-.2em;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
+.m .meta .ticks.read{color:var(--tick)}
+.m{position:relative}
+.m audio{display:block;max-width:100%;height:2.6em;margin-bottom:.25em}
+.m .act{position:absolute;top:.2em;right:.2em;width:1.6em;height:1.6em;border:0;border-radius:50%;background:var(--wall);color:var(--muted);opacity:0;display:grid;place-items:center;padding:0;line-height:1}
+.m:hover .act,.m .act:focus-visible{opacity:1}
+.m .q{border-left:3px solid var(--accent);background:rgb(0 0 0 / .07);border-radius:.3em;padding:.2em .5em;margin-bottom:.25em;font-size:.86em;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m .hd{font-weight:650}
+.m .ft{font-size:.8em;color:var(--muted)}
+.m .react{position:absolute;bottom:-.8em;right:.5em;background:var(--theirs);border:1px solid var(--line);border-radius:99px;padding:0 .35em;font-size:.85em;line-height:1.5}
+.m.has-react{margin-bottom:.75em}
+.m.deleted,.m.note{font-style:italic;color:var(--muted)}
+.m .warn{margin-top:.3em;border-top:1px dashed var(--bad);padding-top:.25em;font-size:.8em;color:var(--bad)}
+.m .warn summary{cursor:pointer}
+.m .btns{display:flex;flex-direction:column;gap:.3em;margin-top:.45em}
+.m .btns button,.m .btns a{background:none;border:0;border-top:1px solid var(--line);padding:.45em .4em .25em;text-align:center;color:var(--accent);font-weight:600;text-decoration:none}
+.m .btns button:hover,.m .btns a:hover{text-decoration:underline}
+.tpl{font-size:.8em;color:var(--muted)}
+.typing{align-self:flex-start;background:var(--theirs);border-radius:.6em;padding:.6em .7em;display:flex;gap:.25em}
+.typing i{width:.42em;height:.42em;border-radius:50%;background:var(--muted);animation:dots 1.1s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes dots{0%,60%,100%{opacity:.3}30%{opacity:1}}
+.reply{flex-basis:100%;display:flex;gap:.5em;align-items:center;font-size:.85em;color:var(--muted);border-left:3px solid var(--accent);padding:.1em .5em}
+.reply div{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.reply button{background:none;border:0;color:var(--muted);padding:0 .3em}
+.comp{flex-wrap:wrap;display:flex;gap:.4em;align-items:flex-end;padding:.45em .5em;background:var(--wall)}
+.comp textarea{flex:1;min-width:60%;resize:none;height:2.5em;max-height:7em;border:1px solid var(--line);border-radius:1.25em;padding:.5em .85em;background:var(--theirs);color:var(--bubble-ink);scrollbar-width:none}
+.comp .ib{color:var(--muted)}
+.comp .ib:hover{background:var(--line)}
+.comp .send{background:var(--accent);color:var(--badge-ink);opacity:1}
+.comp .send:hover{background:var(--accent);filter:brightness(1.1)}
+
+/* List: the contacts on the left, one chat on the right */
+#desk.list{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);overflow:hidden}
+#desk.list .win{display:none}
+#desk.list .win.focus{display:grid!important;position:relative!important;left:auto!important;top:auto!important;width:auto!important;height:auto!important;resize:none;border-radius:0;box-shadow:none;outline:0;grid-column:2;--zoom:1.08}
+#desk.list .wh{cursor:default}
+#desk.list .fold-b,#desk.list .close-b,#desk.tile .fold-b{display:none}
+/* Free view: a collapsed window is only its header. It stays on the desk and moves as before. */
+#desk:not(.tile):not(.list) .win.fold{height:auto!important;min-height:0;resize:horizontal}
+#desk:not(.tile):not(.list) .win.fold .msgs,#desk:not(.tile):not(.list) .win.fold .comp{display:none}
+#desk.list .m{max-width:min(84%,560px)}
+#desk.list.phone .win.focus{justify-self:center;align-self:center;width:min(380px,calc(100% - 40px))!important;height:min(780px,calc(100% - 40px))!important;border:9px solid #14181a;border-radius:38px;box-shadow:var(--shadow);--zoom:1}
+#desk.list.phone .win.focus .wh{padding-top:.9em}
+#desk.list.phone .win.focus .comp{padding-bottom:.8em}
+.btn.small{padding:3px 8px;font-size:12px}
+#side{grid-column:1;overflow:auto;background:var(--bar);border-right:1px solid var(--line)}
+.srow{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:9px 12px}
+.srow:hover{background:var(--desk)}
+.srow.on{background:var(--desk);box-shadow:inset 3px 0 0 var(--accent)}
+.srow .av{width:36px;height:36px;font-size:13px}
+.srow .mid{flex:1;min-width:0}
+.srow .mid div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow .pv{color:var(--muted);font-size:13px}
+.srow .end{display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:11px;color:var(--muted)}
+/* Feed: the messages of all contacts in one line of time */
+#desk.feed{overflow:auto}
+#desk.feed .win{display:none!important}
+#feed{max-width:860px;margin:0 auto;padding:10px 14px 30px}
+.frow{display:grid;grid-template-columns:30px 150px 22px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:7px 4px}
+.frow:hover{background:var(--bar)}
+.frow .av{width:28px;height:28px;font-size:10px}
+.frow div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frow .dir{color:var(--muted);text-align:center}
+.frow .in{color:var(--accent);font-weight:700}
+.frow .t{color:var(--muted);font-size:12px}
+.win.moving{transition:left .28s cubic-bezier(.3,.7,.2,1),top .28s cubic-bezier(.3,.7,.2,1),width .28s,height .28s}
+body.nodock #dock{display:none}
+body.nodock{grid-template-rows:auto minmax(0,1fr)}
+
+/* The dock */
+#dock{display:flex;gap:8px;align-items:center;padding:7px 14px;background:var(--bar);border-top:1px solid var(--line);position:relative;z-index:5}
+#filter{width:120px;border:1px solid var(--line);border-radius:7px;padding:4px 8px;background:none}
+#chips{flex:1;min-width:0;display:flex;gap:6px;overflow-x:auto;padding:3px 2px;scrollbar-width:thin}
+.chip{--hue:160;flex:none;display:flex;align-items:center;gap:6px;background:none;border:1px solid var(--line);border-radius:99px;padding:3px 10px 3px 3px;max-width:170px;opacity:.72}
+.chip:hover{border-color:var(--accent);opacity:1}
+.chip.open{opacity:1;border-color:var(--muted)}
+.chip.focus{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.chip .av{width:24px;height:24px;font-size:10px}
+.chip .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip .badge{font-size:11px}
+.chip.bump{animation:bump .4s}
+@keyframes bump{40%{transform:translateY(-5px)}}
+
+/* The webhook log, the menus, the messages of the page */
+/* The webhook panel takes its own column: it pushes the desk, it does not cover it. */
+#log{grid-column:2;grid-row:1/-1;width:0;overflow:hidden;background:var(--bar);font-size:12.5px;transition:width .22s cubic-bezier(.3,.7,.2,1)}
+#log.on{width:min(340px,40vw);border-left:1px solid var(--line);overflow:auto}
+#log>*{margin-left:14px;margin-right:14px;min-width:200px}
+#log h2{padding-top:12px}
+body.big #log{display:none}
+#log h2{font-size:14px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center}
+.row{border-bottom:1px solid var(--line);padding:5px 0;overflow-wrap:anywhere}
+.pop{position:fixed;z-index:9500;background:var(--bar);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow);padding:4px;display:flex;flex-direction:column;min-width:170px}
+.pop button{background:none;border:0;border-radius:6px;padding:7px 10px;text-align:left}
+.pop button:hover{background:var(--line)}
+#toast{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);background:var(--ink);color:var(--bar);border-radius:8px;padding:8px 14px;z-index:9900;max-width:80vw}
+dialog{background:var(--bar);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(460px,92vw);box-shadow:var(--shadow)}
+dialog::backdrop{background:rgb(0 0 0 / .35)}
+dialog h2{font-size:16px;margin:0 0 4px}
+dialog form{display:flex;flex-direction:column;gap:12px}
+dialog label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--ink)}
+dialog input:not([type=checkbox]),dialog textarea{border:1px solid var(--line);border-radius:7px;padding:7px 9px;background:none;color:var(--ink);font-size:14px}
+dialog .acts{display:flex;gap:8px;justify-content:flex-end}
+dialog select{border:1px solid var(--line);border-radius:7px;padding:7px 9px;background:var(--bar);color:var(--ink);font-size:14px}
+#d-tools{width:min(740px,94vw)}
+#d-tools .top{display:flex;justify-content:space-between;align-items:center}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:8px 0 14px}
+.tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:6px 10px;color:var(--muted)}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--accent);font-weight:600}
+.pane{display:flex;flex-direction:column;gap:12px;min-height:300px}
+.rowf{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.rowf label{flex:1;min-width:150px}
+.note{font-size:12.5px;color:var(--muted)}
+table.pr{border-collapse:collapse;width:100%;font-size:13px}
+table.pr th{text-align:left;font-weight:500;color:var(--muted);padding:2px 4px}
+table.pr td{padding:2px 4px}
+table.pr input{width:100%;min-width:0;padding:4px 6px!important}
+table.pr select{padding:4px 6px}
+pre.report{max-height:220px;overflow:auto;background:var(--desk);border-radius:7px;padding:8px;font-size:12px;white-space:pre-wrap;margin:0}
+.flag{border:1px solid currentColor;border-radius:99px;padding:1px 9px;font-size:12px;color:var(--bad);background:none;white-space:nowrap}
+#totals{cursor:pointer}
+
+/* Big screen: only the windows, as a wall */
+#exit{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9800;opacity:0;background:var(--bar);box-shadow:var(--shadow);transition:opacity .2s}
+#exit.show,#exit:hover,#exit:focus-visible{opacity:1}
+body.big{grid-template-rows:minmax(0,1fr)}
+body.big #bar,body.big #dock{display:none}
+body.big #desk.tile{grid-template-columns:repeat(var(--cols,3),1fr);grid-template-rows:repeat(var(--rows,2),1fr);grid-auto-rows:auto;overflow:hidden;height:100vh;grid-column:1/-1}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header id="bar">
+  <h1>wa-cloud-simulator</h1>
+  <span class="stat" id="api"></span>
+  <span class="stat" id="target"></span>
+  <span class="stat" id="totals"></span>
+  <span id="flags"></span>
+  <span id="pending" hidden></span>
+  <button class="btn main" id="b-add">Add contacts</button>
+  <button class="btn" id="b-all">Send as all</button>
+  <span class="seg" role="group" aria-label="Layout of the windows">
+    <button class="btn" id="b-free" title="Free: move and size each window" aria-label="Free" aria-pressed="true"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="8.5" height="7.5" rx="1.2"/><rect x="6" y="6.5" width="8.5" height="7.5" rx="1.2" fill="var(--bar)"/></svg><span class="lbl">Free</span></button>
+    <button class="btn" id="b-tile" title="Tile: all open windows on a grid" aria-label="Tile" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1"/><rect x="9" y="9" width="5.5" height="5.5" rx="1"/></svg><span class="lbl">Tile</span></button>
+    <button class="btn" id="b-list" title="List: the contacts on the left, one chat on the right" aria-label="List" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.2"/><path d="M6 2.5v11M3.2 5.5h1.2M3.2 8h1.2M3.2 10.5h1.2"/></svg><span class="lbl">List</span></button>
+    <button class="btn" id="b-feed" title="Feed: the messages of all contacts in one column" aria-label="Feed" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h12"/></svg><span class="lbl">Feed</span></button>
+  </span>
+  <button class="btn" id="b-phone" aria-pressed="true" title="List view: show the chat as a phone screen, or let it fill the space">Phone</button>
+  <button class="btn" id="b-arr" title="Put the open windows back on the grid, each with its first size">Arrange</button>
+  <button class="btn" id="b-big">Big screen</button>
+  <button class="btn" id="b-log">Webhooks</button>
+  <button class="btn" id="b-tools" title="Faults, the clock, autopilot, record and replay, prices">Tools</button>
+  <span class="seg" role="group" aria-label="Colors">
+    <button class="btn small" id="t-auto" title="Colors of the system">Auto</button>
+    <button class="btn small" id="t-light">Light</button>
+    <button class="btn small" id="t-dark">Dark</button>
+  </span>
+</header>
+
+<main id="desk">
+  <aside id="side" aria-label="Contacts" hidden></aside>
+  <div id="feed" hidden></div>
+  <div id="empty" hidden>
+    <div>No contacts. Add contacts, then write to the business as each of them.</div>
+    <button class="btn main" id="b-add2">Add contacts</button>
+  </div>
+</main>
+
+<nav id="dock" aria-label="Contacts">
+  <input id="filter" type="search" placeholder="Find a contact" aria-label="Find a contact">
+  <div id="chips"></div>
+  <label class="stat" id="autosave-l" style="display:flex;gap:6px;align-items:center"><input id="autosave" type="checkbox"> Autosave</label>
+  <button class="btn" id="b-openall">Open all</button>
+  <button class="btn" id="b-minall" title="Send all windows to this bar">Close all</button>
+</nav>
+
+<aside id="log" aria-label="Webhooks"></aside>
+<button class="btn" id="exit" hidden>Exit big screen (Esc)</button>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<dialog id="d-add"><form method="dialog">
+  <h2>Add contacts</h2>
+  <label>How many contacts with random names and numbers <input id="add-count" type="number" min="1" max="500" value="5"></label>
+  <label>Or a list, one contact on each line: a name, a number, or the two with a comma
+    <textarea id="add-list" rows="6" placeholder="Alice Carter, 14155550101&#10;Ben Stone&#10;12125550102"></textarea></label>
+  <label>Names of the random contacts <select id="add-names"></select></label>
+  <label>Start of the random numbers <input id="add-prefix" inputmode="numeric"></label>
+  <label class="check"><input id="add-open" type="checkbox" checked> Open a window for each new contact</label>
+  <div class="acts"><button class="btn" value="no">Cancel</button><button class="btn main" value="ok">Add</button></div>
+</form></dialog>
+<dialog id="d-all"><form method="dialog">
+  <h2>Send as all</h2>
+  <label>Each contact sends this text <input id="all-text"></label>
+  <label class="check"><input id="all-open" type="checkbox"> Only the contacts with an open window</label>
+  <label>Spread the messages over this number of seconds. 0: all at one time
+    <input id="all-spread" type="number" min="0" max="3600" value="0"></label>
+  <label>Webhooks at one time. The others wait in a line. 0: no limit, all at one time
+    <input id="all-conc" type="number" min="0" max="500"></label>
+  <div class="acts"><button class="btn" value="no">Cancel</button><button class="btn main" value="ok">Send</button></div>
+</form></dialog>
+<dialog id="d-tools">
+  <div class="top"><h2>Tools</h2><span><button class="btn quiet" id="b-reset" title="Delete all contacts and chats">Reset the sandbox</button> <button class="btn" id="tools-x" autofocus>Close</button></span></div>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="faults">Faults</button>
+    <button role="tab" data-tab="clock">Clock</button>
+    <button role="tab" data-tab="auto">Autopilot</button>
+    <button role="tab" data-tab="record">Record and replay</button>
+    <button role="tab" data-tab="prices">Prices</button>
+  </div>
+
+  <section class="pane" data-pane="faults">
+    <div class="note">Failures that production causes. Each one stays on until you set it off. All are off after a restart of the sandbox.</div>
+    <div class="rowf">
+      <label>Share of the webhooks that arrive two times (%) <input id="f-dup" type="number" min="0" max="100" step="10"></label>
+      <label>Pause before each webhook (seconds) <input id="f-delay" type="number" min="0" max="600" step="1"></label>
+    </div>
+    <label class="check"><input id="f-shuffle" type="checkbox"> Send the status "delivered" before the status "sent"</label>
+    <label class="check"><input id="f-retry" type="checkbox"> Send a webhook again when the answer is not 200</label>
+    <div class="note">Meta tries again at once, then less and less often for 7 days. The sandbox tries again at once, after 3 seconds and after 12 seconds.</div>
+    <div class="rowf">
+      <label>Answer of the Graph API to a send request
+        <select id="f-graph"><option value="none">Normal</option><option value="rateLimit">Rate limit: error 130429</option><option value="server">Server error: error 131000, status 500</option></select></label>
+      <label>Share of the send requests that fail (%) <input id="f-rate" type="number" min="0" max="100" step="10"></label>
+    </div>
+    <div class="acts"><button class="btn" id="f-off">All faults off</button></div>
+  </section>
+
+  <section class="pane" data-pane="clock" hidden>
+    <div id="c-now"></div>
+    <div class="note">One clock for all time rules: the customer service window, the life of a media address (5 minutes), the life of a media id (7 days), the free service messages of the month, and the time of each new message.</div>
+    <div class="rowf">
+      <button class="btn" data-h="1">+ 1 hour</button>
+      <button class="btn" data-h="25">+ 25 hours</button>
+      <button class="btn" data-h="192">+ 8 days</button>
+      <button class="btn" data-h="744">+ 31 days</button>
+    </div>
+    <div class="rowf">
+      <label>Hours <input id="c-hours" type="number" step="0.1" value="2"></label>
+      <button class="btn" id="c-adv">Advance</button>
+      <button class="btn" id="c-reset">Back to the real time</button>
+    </div>
+  </section>
+
+  <section class="pane" data-pane="auto" hidden>
+    <div class="note">A contact on autopilot reads each message of the business after a pause. Then it taps a button, or it sends the answer text when the message has no button.</div>
+    <label>Contacts <select id="a-for"></select></label>
+    <div class="rowf">
+      <label>A message with buttons
+        <select id="a-buttons"><option value="first">Tap the first button</option><option value="random">Tap a random button</option><option value="none">Do nothing</option></select></label>
+      <label>Answer to a message with no button. Empty: no answer <input id="a-text"></label>
+    </div>
+    <div class="rowf">
+      <label>Shortest pause (seconds) <input id="a-min" type="number" min="0" value="2"></label>
+      <label>Longest pause (seconds) <input id="a-max" type="number" min="0" value="20"></label>
+      <label>Share that never answers (%) <input id="a-silent" type="number" min="0" max="100" value="10"></label>
+      <label>Most answers of one contact <input id="a-limit" type="number" min="1" max="1000" value="20"></label>
+    </div>
+    <div class="note">The limit of answers stops a loop between a contact and a bot that answers each text.</div>
+    <div id="a-stat" class="note"></div>
+    <div class="acts"><button class="btn" id="a-off">Autopilot off</button><button class="btn main" id="a-set">Set the autopilot</button></div>
+  </section>
+
+  <section class="pane" data-pane="record" hidden>
+    <div class="note">A record keeps each action of the contacts and each message of the business. A replay does the actions again and shows each message of the business that is different.</div>
+    <div class="rowf"><div id="r-stat" style="flex:1"></div><button class="btn main" id="r-start">Start the record</button><button class="btn main" id="r-stop">Stop and save the file</button></div>
+    <div class="rowf">
+      <label>A session file <input id="r-file" type="file" accept="application/json,.json"></label>
+      <label>Longest wait for a message (seconds) <input id="r-timeout" type="number" min="1" max="600" value="10"></label>
+      <button class="btn" id="r-run">Replay</button>
+    </div>
+    <div class="note">The file has a list "masks": patterns for the parts of a text that change between runs, such as a code or a time. Edit the list when your bot has other such parts.</div>
+    <pre class="report" id="r-out" hidden></pre>
+  </section>
+
+  <section class="pane" data-pane="prices" hidden>
+    <div id="p-sum"></div>
+    <div class="rowf">
+      <label>Currency <input id="p-cur" maxlength="8"></label>
+      <label>Service messages with no charge each month <input id="p-free" type="number" min="0"></label>
+    </div>
+    <div class="note">The sandbox has no price list of Meta. Type the price of one message for each category. The row with the longest start that fits the number of a contact wins. An empty start fits all numbers.</div>
+    <table class="pr"><thead><tr><th>Start of the number</th><th>Label</th><th>Marketing</th><th>Utility</th><th>Authentication</th><th>Service</th><th></th></tr></thead><tbody id="p-rows"></tbody></table>
+    <div><button class="btn small" id="p-addrow">Add a row</button></div>
+    <div id="p-tpl"></div>
+    <div class="acts"><button class="btn main" id="p-save">Save the prices</button></div>
+  </section>
+</dialog>
+<dialog id="d-reset"><form method="dialog">
+  <h2>Reset</h2>
+  <div>Delete all contacts and chats of the sandbox?</div>
+  <div class="acts"><button class="btn" value="no">Cancel</button><button class="btn main" value="ok">Delete</button></div>
+</form></dialog>
+
+<script>/*PAGE_SCRIPT*/</script>
+</body>
+</html>

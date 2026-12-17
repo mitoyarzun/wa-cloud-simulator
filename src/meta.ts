@@ -1,6 +1,8 @@
 // The facts about the Cloud API that wa-cloud-simulator copies: the version, the limits, the errors.
 // docs/COVERAGE.md records the source and the date of the check of each one.
 
+import type { Category, StatusReason } from "./types.js";
+
 /** The Graph API version of the documents that the authors read. A request with a different version gets a warning. */
 export const GRAPH_VERSION = "v27.0";
 /** The date of the last comparison with the Meta documents. */
@@ -28,7 +30,7 @@ export const LIMITS = {
 const HREF = "/documentation/business-messaging/whatsapp/support/error-codes";
 
 /** Errors that arrive in a `failed` status webhook. */
-export const STATUS_ERRORS = {
+export const STATUS_ERRORS: Record<StatusReason, { code: number; title: string; details: string }> = {
   outsideWindow: { code: 131047, title: "Re-engagement message", details: "More than 24 hours have passed since the recipient last replied to the sender number." },
   undeliverable: { code: 131026, title: "Message Undeliverable", details: "Unable to deliver message. Reasons can include: The recipient phone number is not a WhatsApp phone number." },
 };
@@ -41,9 +43,14 @@ export const REQUEST_ERRORS = {
 
 export const UNSUPPORTED = { code: 131051, title: "Message type unknown", details: "Message type is currently not supported." };
 
-export function statusError(kind) {
+export function statusError(kind: StatusReason) {
   const e = STATUS_ERRORS[kind];
   return { code: e.code, title: e.title, message: e.title, error_data: { details: e.details }, href: HREF };
 }
 
-export const CATEGORIES = ["marketing", "utility", "authentication", "service"];
+export const CATEGORIES: readonly Category[] = ["marketing", "utility", "authentication", "service"];
+
+/** True when `value` is one of the CATEGORIES. */
+export function isCategory(value: unknown): value is Category {
+  return (CATEGORIES as readonly unknown[]).includes(value);
+}

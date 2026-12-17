@@ -4,34 +4,41 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
-import { startSandbox } from "../src/testing.mjs";
+import { parseTwiml, twilioSignature } from "../src/providers/twilio.js";
+import { startSandbox } from "../src/testing.js";
+import type { StartOptions } from "../src/testing.js";
+import type { Json } from "../src/types.js";
 
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** A sandbox of one provider, and the webhooks that it sent: { url, headers, raw, body }. */
-async function start(t, options) {
-  const hooks = [];
+/** A webhook that the fake app got. */
+interface Hook { url: string; headers: Record<string, string>; raw: string; body: Json }
+
+async function start(t: TestContext, options: StartOptions & { answer?: (hook: Hook) => Response | undefined }) {
+  const hooks: Hook[] = [];
   const wa = await startSandbox({
     appSecret: "s3cret",
     ...options,
     handler: async (request) => {
       const raw = await request.text();
-      let body = raw;
+      let body: Json = raw;
       try {
         body = JSON.parse(raw);
       } catch {
         // Not JSON: a form.
       }
       hooks.push({ url: request.url, headers: Object.fromEntries(request.headers), raw, body });
-      return options.answer?.(hooks.at(-1)) ?? new Response("", { status: 200 });
+      return options.answer?.(hooks.at(-1)!) ?? new Response("", { status: 200 });
     },
   });
   t.after(() => wa.stop());
-  const call = async (method, path, { headers = {}, json, body } = {}) => {
+  const call = async (method: string, path: string, { headers = {}, json, body }: { headers?: Record<string, string>; json?: Json; body?: string } = {}) => {
     const res = await fetch(`${wa.base}${path}`, { method, redirect: "manual", headers: { ...(json ? { "content-type": "application/json" } : {}), ...headers }, body: json ? JSON.stringify(json) : body });
     const text = await res.text();
-    let parsed = text;
+    let parsed: Json = text;
     try {
       parsed = JSON.parse(text);
     } catch {
@@ -40,13 +47,13 @@ async function start(t, options) {
     return { status: res.status, headers: res.headers, body: parsed, res };
   };
   /** Waits until the sandbox sent `count` webhooks. */
-  const until = async (count) => {
+  const until = async (count: number) => {
     for (let i = 0; i < 200 && hooks.length < count; i++) await sleep(10);
     assert.ok(hooks.length >= count, `expected ${count} webhooks, got ${hooks.length}`);
   };
   return { wa, hooks, call, until };
 }
-const hex = (raw, secret = "s3cret") => createHmac("sha256", secret).update(raw).digest("hex");
+const hex = (raw: string, secret: string = "s3cret") => createHmac("sha256", secret).update(raw).digest("hex");
 
 test("an unknown provider is an error that lists the providers", async () => {
   await assert.rejects(startSandbox({ provider: "nope" }), /Unknown provider "nope". Use one of: meta, /);
@@ -70,7 +77,7 @@ test("360dialog: paths with no version, the key header, the Meta bodies and its 
   assert.equal(sent.status, 200);
   assert.deepEqual(sent.body.contacts, [{ input: "14155550101", wa_id: "14155550101" }]);
   assert.match(sent.body.messages[0].id, /^wamid\./);
-  assert.equal(alice.last.text, "Hello");
+  assert.equal(alice.last!.text, "Hello");
   assert.equal((await call("POST", `/v25.0/${wa.phoneNumberId}/messages`, { json: text, headers: key })).status, 404);
   await until(3);
   assert.deepEqual(hooks.slice(1, 3).map((h) => h.body.entry[0].changes[0].value.statuses[0].status), ["sent", "delivered"]);
@@ -141,7 +148,7 @@ test("Kapso: the proxy paths, the key, and a refusal at once outside of the wind
   const closed = await call("POST", path, { json: text, headers: key });
   assert.equal(closed.status, 422);
   assert.deepEqual({ ...closed.body.error, fbtrace_id: "" }, { message: "Cannot send non-template messages outside the 24-hour window.", type: "MessageError", code: 131047, error_subcode: 131047, fbtrace_id: "" });
-  assert.equal(alice.last.status, "failed");
+  assert.equal(alice.last!.status, "failed");
   await sleep(50);
   assert.equal(hooks.length, 0);
 
@@ -194,19 +201,19 @@ test("Kapso: the webhooks in the Kapso format", async (t) => {
   assert.equal(delivered.message.kapso.direction, "outbound");
   assert.equal(delivered.message.kapso.status, "delivered");
   // The history of the raw statuses of Meta, in the order of time.
-  assert.deepEqual(delivered.message.kapso.statuses.map((s) => [s.id, s.status, s.recipient_id]), [[id, "sent", "16315551181"], [id, "delivered", "16315551181"]]);
+  assert.deepEqual(delivered.message.kapso.statuses.map((s: Json) => [s.id, s.status, s.recipient_id]), [[id, "sent", "16315551181"], [id, "delivered", "16315551181"]]);
   assert.equal(hooks[1].body.conversation.kapso.last_message_text, "On my way");
 
   // A button tap is an interactive message, and a second message is not a new conversation.
   await wa.sandbox.contactSends(alice.waId, { type: "button", id: "btn_1", title: "Confirm" });
-  const tap = hooks.at(-1).body;
+  const tap = hooks.at(-1)!.body;
   assert.deepEqual(tap.message.interactive, { type: "button_reply", button_reply: { id: "btn_1", title: "Confirm" } });
   assert.equal(tap.is_new_conversation, false);
 
   // The read event after the contact opens the chat.
   await wa.sandbox.contactReads(alice.waId);
-  assert.equal(hooks.at(-1).headers["x-webhook-event"], "whatsapp.message.read");
-  assert.equal(hooks.at(-1).body.message.kapso.statuses.at(-1).status, "read");
+  assert.equal(hooks.at(-1)!.headers["x-webhook-event"], "whatsapp.message.read");
+  assert.equal(hooks.at(-1)!.body.message.kapso.statuses.at(-1).status, "read");
 
   // Kapso has no event for a deleted message.
   await assert.rejects(wa.sandbox.contactDeletes(alice.waId, alice.messages[0].id), /Kapso has no webhook event/);
@@ -245,7 +252,7 @@ test("Kapso: media, and a webhook that the app sets in the Meta format", async (
   assert.equal(made.body.data.kind, "meta");
   assert.equal((await call("GET", hooksPath, { headers: key })).body.data[0].url, "http://app.test/meta");
   await alice.send("hi");
-  const got = hooks.at(-1);
+  const got = hooks.at(-1)!;
   assert.equal(got.url, "http://app.test/meta");
   assert.equal(got.body.object, "whatsapp_business_account");
   assert.equal(got.headers["x-webhook-signature"], hex(got.raw, "other"));
@@ -265,15 +272,15 @@ test("Kapso: a copy of a webhook has the same idempotency key", async (t) => {
 
 // ---- Twilio ----
 
-import { parseTwiml, twilioSignature } from "../src/providers/twilio.mjs";
-
 const AC = "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+/** The call function of `start`. */
+type Call = Awaited<ReturnType<typeof start>>["call"];
 const BASIC = { authorization: `Basic ${Buffer.from(`${AC}:s3cret`).toString("base64")}` };
-const formOf = (raw) => Object.fromEntries(new URLSearchParams(raw));
+const formOf = (raw: string) => Object.fromEntries(new URLSearchParams(raw));
 /** A form request to the REST API. A list value repeats its key, as twilio-node does. */
-const post = (call, path, params, headers = BASIC) => {
+const post = (call: Call, path: string, params: Record<string, unknown>, headers: Record<string, string> = BASIC) => {
   const body = new URLSearchParams();
-  for (const [name, value] of Object.entries(params)) for (const v of [value].flat()) body.append(name, v);
+  for (const [name, value] of Object.entries(params)) for (const v of [value].flat()) body.append(name, v as string);
   return call("POST", path, { headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body: body.toString() });
 };
 const MESSAGES = `/2010-04-01/Accounts/${AC}/Messages.json`;
@@ -330,7 +337,7 @@ test("Twilio: the REST API sends a message, and the status callbacks follow", as
     sid: m.sid, status: "queued", subresource_uris: { media: `/2010-04-01/Accounts/${AC}/Messages/${m.sid}/Media.json` }, to: "whatsapp:+15557770006", uri: `/2010-04-01/Accounts/${AC}/Messages/${m.sid}.json`,
   });
   assert.match(m.date_created, /^[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d \+0000$/);
-  assert.equal(alice.last.text, "This is a WhatsApp message sent with Twilio.");
+  assert.equal(alice.last!.text, "This is a WhatsApp message sent with Twilio.");
 
   // No callback for the first status. Then sent and delivered, to the address of the message, with no fragment.
   await until(3);
@@ -353,7 +360,7 @@ test("Twilio: the REST API sends a message, and the status callbacks follow", as
   assert.equal(list.body.messages.length, 1);
   assert.equal(list.body.messages[0].sid, m.sid);
   await alice.send("again");
-  assert.equal(formOf(hooks.at(-1).raw).AccountSid, AC);
+  assert.equal(formOf(hooks.at(-1)!.raw).AccountSid, AC);
 
   // A message with a Messaging Service and no sender: the first status is "accepted", and `from` is null.
   const viaService = await post(call, MESSAGES, { To: "whatsapp:+15557770006", MessagingServiceSid: `MG${"a".repeat(32)}`, Body: "x" });
@@ -368,7 +375,7 @@ test("Twilio: the REST API sends a message, and the status callbacks follow", as
 test("Twilio: the errors of a send request", async (t) => {
   const { wa, call } = await start(t, { provider: "twilio" });
   const from = "whatsapp:+15550001000", to = "whatsapp:+15557770006";
-  const code = async (params) => { const r = await post(call, MESSAGES, params); return [r.status, r.body.code]; };
+  const code = async (params: Record<string, unknown>) => { const r = await post(call, MESSAGES, params); return [r.status, r.body.code]; };
   assert.deepEqual(await code({ From: from, Body: "x" }), [400, 21604]);
   assert.deepEqual(await code({ To: to, Body: "x" }), [400, 21603]);
   assert.deepEqual(await code({ To: to, From: from }), [400, 21602]);
@@ -393,7 +400,7 @@ test("Twilio: outside of the window the request passes, and the failure arrives 
   assert.equal(hooks[0].url, "http://app.test/status");
   const p = formOf(hooks[0].raw);
   assert.deepEqual([p.MessageStatus, p.SmsStatus, p.ErrorCode, p.MessageSid], ["failed", "failed", "63016", sent.body.sid]);
-  assert.match(alice.last.error, /^63016/);
+  assert.match(alice.last!.error!, /^63016/);
   const read = await call("GET", `/2010-04-01/Accounts/${AC}/Messages/${sent.body.sid}.json`, { headers: BASIC });
   assert.deepEqual([read.body.status, read.body.error_code], ["failed", 63016]);
 
@@ -401,8 +408,8 @@ test("Twilio: outside of the window the request passes, and the failure arrives 
   const template = await post(call, MESSAGES, { To: "whatsapp:+15557770006", From: "whatsapp:+15550001000", ContentSid: `HX${"b".repeat(32)}`, ContentVariables: JSON.stringify({ 1: "Ana", 2: "12 Dec" }) });
   assert.equal(template.status, 201);
   assert.equal(template.body.body, "");
-  assert.deepEqual(alice.last.template, { name: `HX${"b".repeat(32)}`, language: "", params: [{ component: "1", value: "Ana" }, { component: "2", value: "12 Dec" }] });
-  assert.equal(alice.last.status, "delivered");
+  assert.deepEqual(alice.last!.template, { name: `HX${"b".repeat(32)}`, language: "", params: [{ component: "1", value: "Ana" }, { component: "2", value: "12 Dec" }] });
+  assert.equal(alice.last!.status, "delivered");
   await until(3);
   assert.equal(formOf(hooks[1].raw).StructuredMessage, "true");
 });
@@ -411,21 +418,21 @@ test("Twilio: the app answers a webhook with TwiML, with plain text, or with not
   let answer = () => new Response(null, { status: 204 });
   const { wa, hooks } = await start(t, { provider: "twilio", answer: () => answer() });
   const alice = wa.contact({ name: "Alice" });
-  const xml = (body) => new Response(body, { headers: { "content-type": "text/xml" } });
+  const xml = (body: string) => new Response(body, { headers: { "content-type": "text/xml" } });
 
   await alice.send("one");
   assert.equal(alice.messages.length, 1);
-  assert.equal(wa.deliveries.at(-1).error, null);
+  assert.equal(wa.deliveries.at(-1)!.error, null);
 
   answer = () => xml('<?xml version="1.0" encoding="UTF-8"?><Response><Message>Hello &amp; welcome</Message></Response>');
   await alice.send("two");
-  assert.equal(alice.last.text, "Hello & welcome");
+  assert.equal(alice.last!.text, "Hello & welcome");
 
   // Two messages, one with a body element and a media file. The `action` attribute gets the status callbacks.
   answer = () => xml('<Response><Message action="http://app.test/reply-status"><Body>Here is the picture.</Body><Media>https://demo.twilio.com/owl.png</Media></Message><Message><![CDATA[a < b]]></Message></Response>');
   await alice.send("three");
   const [picture, text] = alice.messages.slice(-2);
-  assert.deepEqual([picture.text, picture.media.url, picture.type], ["Here is the picture.", "https://demo.twilio.com/owl.png", "image"]);
+  assert.deepEqual([picture.text, picture.media!.url, picture.type], ["Here is the picture.", "https://demo.twilio.com/owl.png", "image"]);
   assert.match(picture.id, /^MM/);
   assert.equal(text.text, "a < b");
   for (let i = 0; i < 100 && !hooks.some((h) => h.url === "http://app.test/reply-status"); i++) await sleep(10);
@@ -440,24 +447,24 @@ test("Twilio: the app answers a webhook with TwiML, with plain text, or with not
   // Twilio sends a plain text answer to the contact. An answer of "OK" is a common error.
   answer = () => new Response("OK", { headers: { "content-type": "text/plain" } });
   await alice.send("five");
-  assert.equal(alice.last.text, "OK");
+  assert.equal(alice.last!.text, "OK");
 
   // A JSON answer is not TwiML: the page shows the problem, and no message goes out.
   count = alice.messages.length;
   answer = () => Response.json({ ok: true });
   await alice.send("six");
   assert.equal(alice.messages.length, count + 1);
-  assert.match(wa.deliveries.at(-1).error, /^12300/);
+  assert.match(wa.deliveries.at(-1)!.error!, /^12300/);
 
   // A status that is not 2xx is a failed webhook.
   answer = () => new Response("no", { status: 500 });
   await alice.send("seven");
-  assert.equal(wa.deliveries.at(-1).status, 500);
-  assert.ok(wa.deliveries.at(-1).error);
+  assert.equal(wa.deliveries.at(-1)!.status, 500);
+  assert.ok(wa.deliveries.at(-1)!.error);
 
   assert.deepEqual(parseTwiml("<Response/>"), { messages: [] });
-  assert.match(parseTwiml("hello").problem, /no <Response>/);
-  assert.match(parseTwiml("<Response><Redirect>http://x</Redirect></Response>").problem, /Redirect/);
+  assert.match(parseTwiml("hello").problem!, /no <Response>/);
+  assert.match(parseTwiml("<Response><Redirect>http://x</Redirect></Response>").problem!, /Redirect/);
 });
 
 test("Twilio: media, a location, a quoted reply and the kinds with no webhook", async (t) => {
@@ -480,26 +487,26 @@ test("Twilio: media, a location, a quoted reply and the kinds with no webhook", 
   assert.equal(list.body.media_list.length, 1);
 
   await wa.sandbox.contactSends(alice.waId, { type: "location", latitude: 37.7879277, longitude: -122.3937508, name: "Twilio Inc", address: "375 Beale St" });
-  const place = formOf(hooks.at(-1).raw);
+  const place = formOf(hooks.at(-1)!.raw);
   assert.deepEqual([place.Latitude, place.Longitude, place.Address, place.Label, place.Body, place.MessageType], ["37.7879277", "-122.3937508", "375 Beale St", "Twilio Inc", "", "location"]);
 
   // A location of the business.
   const out = await post(call, MESSAGES, { To: "whatsapp:+15551234567", From: "whatsapp:+15550001000", Body: "Here", PersistentAction: "geo:37.787890,-122.391664|375 Beale St" });
-  assert.deepEqual(alice.last.location, { latitude: 37.78789, longitude: -122.391664, name: "375 Beale St" });
+  assert.deepEqual(alice.last!.location, { latitude: 37.78789, longitude: -122.391664, name: "375 Beale St" });
   await wa.sandbox.contactSends(alice.waId, { type: "text", text: "thanks", replyTo: out.body.sid });
-  const reply = formOf(hooks.at(-1).raw);
+  const reply = formOf(hooks.at(-1)!.raw);
   assert.deepEqual([reply.OriginalRepliedMessageSid, reply.OriginalRepliedMessageSender], [out.body.sid, "whatsapp:+15550001000"]);
 
   // Two media addresses: one message with a warning.
   await post(call, MESSAGES, { To: "whatsapp:+15551234567", From: "whatsapp:+15550001000", MediaUrl: ["https://x.test/a.pdf", "https://x.test/b.png"] });
-  assert.deepEqual([alice.last.type, alice.last.media.url, alice.last.warnings[0].field], ["document", "https://x.test/a.pdf", "MediaUrl"]);
+  assert.deepEqual([alice.last!.type, alice.last!.media!.url, alice.last!.warnings![0]!.field], ["document", "https://x.test/a.pdf", "MediaUrl"]);
 
   // A message of a kind that Twilio does not pass on: an empty body. A reaction and a deleted message have no webhook.
   await wa.sandbox.contactSends(alice.waId, { type: "unsupported" });
-  const empty = formOf(hooks.at(-1).raw);
+  const empty = formOf(hooks.at(-1)!.raw);
   assert.deepEqual([empty.Body, empty.NumMedia, empty.MessageType], ["", "0", undefined]);
   await assert.rejects(wa.sandbox.contactSends(alice.waId, { type: "reaction", messageId: out.body.sid, emoji: "👍" }), /Twilio has no webhook for a reaction/);
-  assert.equal(alice.messages.find((m) => m.id === out.body.sid).reactionIn, undefined);
+  assert.equal(alice.messages.find((m) => m.id === out.body.sid)?.reactionIn, undefined);
   await assert.rejects(wa.sandbox.contactDeletes(alice.waId, alice.messages[0].id), /Twilio has no webhook for a deleted message/);
 });
 
@@ -507,7 +514,7 @@ test("Twilio: Content templates make the buttons, and a tap comes back with the 
   const { wa, hooks, call } = await start(t, { provider: "twilio" });
   const alice = wa.contact({ name: "Alice", waId: "15551234567" });
   await alice.send("hi");
-  const json = (path, body) => call("POST", path, { json: body, headers: BASIC });
+  const json = (path: string, body: Json) => call("POST", path, { json: body, headers: BASIC });
 
   const made = await json("/v1/Content", { friendly_name: "owl_air_qr", language: "en", variables: { 1: "Owl Air Customer" }, types: { "twilio/quick-reply": { body: "Hi, {{1}}. How can I help?", actions: [{ title: "Check flight status", id: "flightid1" }, { title: "Speak with an agent", id: "agent" }] }, "twilio/text": { body: "Hi, {{1}}." } } });
   assert.equal(made.status, 201);
@@ -524,23 +531,23 @@ test("Twilio: Content templates make the buttons, and a tap comes back with the 
   // The variable of the request replaces the default one.
   const sent = await post(call, MESSAGES, { To: "whatsapp:+15551234567", From: "whatsapp:+15550001000", ContentSid: made.body.sid, ContentVariables: JSON.stringify({ 1: "Ana" }) });
   assert.equal(sent.status, 201);
-  assert.equal(alice.last.text, "Hi, Ana. How can I help?");
-  assert.deepEqual(alice.last.buttons, [{ id: "flightid1", title: "Check flight status" }, { id: "agent", title: "Speak with an agent" }]);
+  assert.equal(alice.last!.text, "Hi, Ana. How can I help?");
+  assert.deepEqual(alice.last!.buttons, [{ id: "flightid1", title: "Check flight status" }, { id: "agent", title: "Speak with an agent" }]);
   await alice.tap("Speak with an agent");
-  const tap = formOf(hooks.at(-1).raw);
+  const tap = formOf(hooks.at(-1)!.raw);
   assert.deepEqual([tap.Body, tap.ButtonText, tap.ButtonPayload, tap.OriginalRepliedMessageSid, tap.OriginalRepliedMessageSender], ["Speak with an agent", "Speak with an agent", "agent", sent.body.sid, "whatsapp:+15550001000"]);
 
   // A list: the selection comes back as ListId. A list cannot go outside of the window.
   const list = await json("/v1/Content", { language: "en", types: { "twilio/list-picker": { body: "Pick a day", button: "Days", items: [{ id: "mon", item: "Monday" }, { id: "tue", item: "Tuesday", description: "Half day" }] } } });
   await post(call, MESSAGES, { To: "whatsapp:+15551234567", From: "whatsapp:+15550001000", ContentSid: list.body.sid });
   await alice.tap("Tuesday");
-  const pick = formOf(hooks.at(-1).raw);
+  const pick = formOf(hooks.at(-1)!.raw);
   assert.deepEqual([pick.ListId, pick.Body, pick.ButtonPayload], ["tue", "Tuesday", undefined]);
   wa.sandbox.closeWindow(alice.waId);
   await post(call, MESSAGES, { To: "whatsapp:+15551234567", From: "whatsapp:+15550001000", ContentSid: list.body.sid });
-  assert.match(alice.last.error, /^63016/);
+  assert.match(alice.last!.error!, /^63016/);
   await post(call, MESSAGES, { To: "whatsapp:+15551234567", From: "whatsapp:+15550001000", ContentSid: made.body.sid });
-  assert.equal(alice.last.status, "delivered");
+  assert.equal(alice.last!.status, "delivered");
 
   assert.equal((await call("DELETE", `/v1/Content/${made.body.sid}`, { headers: BASIC })).status, 204);
   assert.equal((await call("GET", `/v1/Content/${made.body.sid}`, { headers: BASIC })).status, 404);
@@ -557,7 +564,7 @@ test("Twilio: the typing indicator in the two versions, and a public address for
 
   const v3 = await call("POST", "/v3/Indicators/Typing.json", { json: { channel: "WHATSAPP", messageId: p.MessageSid }, headers: BASIC });
   assert.deepEqual([v3.status, v3.body], [200, { success: true }]);
-  assert.equal(wa.sandbox.contact(alice.waId).typing, true);
+  assert.equal(wa.sandbox.contact(alice.waId)!.typing, true);
   assert.equal(alice.messages[0].status, "read");
   const v2 = await post(call, "/v2/Indicators/Typing.json", { channel: "whatsapp", messageId: p.MessageSid });
   assert.deepEqual(v2.body, { success: true });

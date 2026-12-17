@@ -6,22 +6,57 @@
 // prove agreement with Meta.
 
 import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
-import { CATEGORIES, CHECKED, GRAPH_VERSION, LIMITS } from "./meta.mjs";
-import { providerOf } from "./providers/index.mjs";
-import { DEFAULT_MASKS, SESSION_FORMAT, replay, shapeOf } from "./session.mjs";
+import { CATEGORIES, CHECKED, GRAPH_VERSION, LIMITS, isCategory } from "./meta.js";
+import { providerOf } from "./providers/index.js";
+import { ROOT } from "./root.js";
+import { DEFAULT_MASKS, SESSION_FORMAT, replay, shapeOf } from "./session.js";
+import type {
+  Action, Auto, AutoInput, AutoManyInput, BusinessMessageInput, Config, Contact, ContactFlags, ContactMessage, Delivery, DeliveryExtra,
+  ErrorLike, Faults, FaultsInput, FetchLike, IdHint, InboundEvent, Json, MediaFile, MessageRecord, MessageView, NewContact, NewContacts, PriceRow,
+  Prices, PricesInput, ProviderContext, RecordStatus, ReplayOptions, Sandbox, SandboxOptions, SandboxState, Session, SessionContact, SessionStep, Shape,
+  StatusReason, WebhookKind,
+} from "./types.js";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+export type { Sandbox, SandboxOptions } from "./types.js";
+
+/** The state that the data file keeps. */
+interface State {
+  contacts: Record<string, Contact>;
+  order: string[];
+  deliveries: Delivery[];
+  seq: number;
+  prices: Prices;
+}
+
+/** A session in record. */
+interface Recording {
+  startedAt: number;
+  steps: SessionStep[];
+  /** The key of each number in the session file. */
+  keys: Map<string, string>;
+  contacts: SessionContact[];
+}
+
+/** A page with its compiled script in it. The script is in dist/pages after a build. */
+const pages = new Map<string, string>();
+function page(name: string): string {
+  if (!pages.has(name)) {
+    const script = readFileSync(join(ROOT, "dist", "pages", `${name}.js`), "utf8").replace(/<\/script/gi, "<\\/script");
+    pages.set(name, readFileSync(join(ROOT, "pages", `${name}.html`), "utf8").replace("/*PAGE_SCRIPT*/", () => script));
+  }
+  return pages.get(name)!;
+}
+const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const MAX_BODY = 100 * 1024 * 1024;
 const TYPING_MS = 25_000;
 
 /** The sets of names for a random contact. `--names` selects one. */
-export const NAME_SETS = {
+export const NAME_SETS: Record<string, { first: string[]; last: string[] }> = {
   en: {
     first: ["Alice", "Ben", "Chloe", "Daniel", "Emma", "Frank", "Grace", "Henry", "Isla", "Jack", "Kate", "Liam", "Mia", "Noah", "Olivia", "Paul", "Quinn", "Ruby", "Sam", "Tessa", "Uma", "Victor", "Wendy", "Xavier", "Yara", "Zoe", "Adam", "Clara", "Ethan", "Lucy"],
     last: ["Adams", "Baker", "Carter", "Davis", "Evans", "Foster", "Green", "Hall", "Irwin", "Jones", "King", "Lewis", "Miller", "Nelson", "Owens", "Parker", "Reed", "Stone", "Turner", "Walker"],
@@ -39,20 +74,20 @@ const DEFAULT_NAMES = "en";
 const AREA_CODES = ["202", "206", "212", "213", "214", "216", "303", "305", "312", "313", "314", "404", "412", "415", "503", "504", "512", "602", "612", "615", "617", "619", "702", "713", "801", "808", "816", "901", "907", "916"];
 
 /** The key of a name set, or an error that lists the keys. */
-function nameSet(value) {
+function nameSet(value: unknown): string {
   const key = String(value ?? DEFAULT_NAMES).trim().toLowerCase();
   if (!Object.hasOwn(NAME_SETS, key)) throw new Error(`Unknown name set "${value}". Use one of: ${Object.keys(NAME_SETS).join(", ")}.`);
   return key;
 }
 
-function digits(value) {
+function digits(value: unknown): string {
   return String(value ?? "").replace(/\D/g, "");
 }
 
 /**
  * Makes one sandbox. `options`:
  * - provider: the provider that the sandbox stands in for. Default "meta": the WhatsApp Cloud API of Meta.
- *   See src/providers/index.mjs for the others.
+ *   See src/providers/index.ts for the others.
  * - webhookUrl: where the app under test gets its webhooks.
  * - appSecret: the key of the X-Hub-Signature-256 signature.
  * - phoneNumberId, displayNumber, businessAccountId: the identity of the business line.
@@ -75,9 +110,9 @@ function digits(value) {
  * - retryDelays: the pauses in milliseconds before each new try of a failed webhook, when the retry fault is on. Default [0, 3000, 12000]. Meta tries again at once, then less and less often for 7 days.
  * - now, fetch, random: replaceable for tests.
  */
-export function createSandbox(options = {}) {
+export function createSandbox(options: SandboxOptions = {}): Sandbox {
   const provider = providerOf(options.provider);
-  const cfg = {
+  const cfg: Config = {
     provider: provider.name,
     webhookUrl: options.webhookUrl ?? "http://localhost:8787/webhook",
     appSecret: options.appSecret ?? "",
@@ -98,31 +133,31 @@ export function createSandbox(options = {}) {
     accountSid: options.accountSid ?? "AC00000000000000000000000000000001",
     realNow: options.now ?? (() => Date.now()),
     random: options.random ?? Math.random,
-    fetch: options.fetch ?? ((...args) => globalThis.fetch(...args)),
+    fetch: options.fetch ?? ((...args: Parameters<FetchLike>) => globalThis.fetch(...args)),
+    now: () => cfg.realNow() + clockOffset,
   };
 
-  const noPrices = () => ({ currency: "USD", freeServicePerMonth: LIMITS.freeServicePerMonth, rows: [], templates: {} });
-  /** @type {{ contacts: Record<string, any>, order: string[], deliveries: any[], seq: number, prices: any }} */
-  let state = { contacts: {}, order: [], deliveries: [], seq: 0, prices: noPrices() };
+  const noPrices = (): Prices => ({ currency: "USD", freeServicePerMonth: LIMITS.freeServicePerMonth, rows: [], templates: {} });
+  let state: State = { contacts: {}, order: [], deliveries: [], seq: 0, prices: noPrices() };
 
   // The clock of the sandbox: the real time plus the hours that a person added.
+  // `cfg.now` reads it.
   let clockOffset = 0;
-  cfg.now = () => cfg.realNow() + clockOffset;
-  const chance = (p) => p > 0 && cfg.random() < p;
+  const chance = (p: number) => p > 0 && cfg.random() < p;
 
   /** Failures that production causes. All are off at the start. */
-  const faults = { duplicate: 0, delayMs: 0, shuffleStatuses: false, retry: false, graph: "none", graphRate: 1 };
+  const faults: Faults = { duplicate: 0, delayMs: 0, shuffleStatuses: false, retry: false, graph: "none", graphRate: 1 };
   /** The Graph API versions in the paths of the send requests. The page shows them next to the version of the sandbox. */
-  const versions = new Set();
+  const versions = new Set<string>();
   /** The steps of the session in record, or null. */
-  let recording = null;
+  let recording: Recording | null = null;
   /** Media bytes stay in memory. They are not saved to the data file. */
-  const media = new Map();
-  const listeners = new Set();
-  const typingTimers = new Map();
+  const media = new Map<string, MediaFile>();
+  const listeners = new Set<() => void>();
+  const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   /** The autosave choice in the data file, or undefined. */
-  let loaded;
+  let loaded: unknown;
   if (cfg.dataFile && existsSync(cfg.dataFile)) {
     try {
       const { autosave, clockOffset: offset, ...saved } = JSON.parse(readFileSync(cfg.dataFile, "utf8"));
@@ -139,34 +174,34 @@ export function createSandbox(options = {}) {
   /** True while each change goes to the data file. */
   let saving = Boolean(cfg.dataFile) && (options.autosave ?? loaded !== false);
   const mediaDir = cfg.dataFile ? `${cfg.dataFile}.media` : null;
-  let saveTimer = null;
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
   function writeNow() {
-    clearTimeout(saveTimer);
+    clearTimeout(saveTimer ?? undefined);
     saveTimer = null;
     if (!saving) return;
     try {
-      mkdirSync(dirname(cfg.dataFile), { recursive: true });
-      writeFileSync(cfg.dataFile, JSON.stringify({ autosave: true, clockOffset, ...state }));
+      mkdirSync(dirname(cfg.dataFile!), { recursive: true });
+      writeFileSync(cfg.dataFile!, JSON.stringify({ autosave: true, clockOffset, ...state }));
     } catch {
       // The sandbox continues in memory.
     }
   }
-  function writeMedia(file) {
+  function writeMedia(file: MediaFile) {
     if (!saving) return;
     try {
-      mkdirSync(mediaDir, { recursive: true });
-      writeFileSync(join(mediaDir, file.id), file.bytes);
-      writeFileSync(join(mediaDir, `${file.id}.json`), JSON.stringify({ id: file.id, at: file.at, mime: file.mime, sha256: file.sha256 }));
+      mkdirSync(mediaDir!, { recursive: true });
+      writeFileSync(join(mediaDir!, file.id), file.bytes);
+      writeFileSync(join(mediaDir!, `${file.id}.json`), JSON.stringify({ id: file.id, at: file.at, mime: file.mime, sha256: file.sha256 }));
     } catch {
       // The file stays in memory.
     }
   }
   /** A media file: from memory, or from the folder of the data file after a restart. */
-  function getMedia(id) {
+  function getMedia(id: unknown): MediaFile | undefined {
     const key = String(id);
     if (media.has(key) || !mediaDir || !/^\d+$/.test(key)) return media.get(key);
     try {
-      const file = { ...JSON.parse(readFileSync(join(mediaDir, `${key}.json`), "utf8")), bytes: readFileSync(join(mediaDir, key)) };
+      const file: MediaFile = { ...JSON.parse(readFileSync(join(mediaDir, `${key}.json`), "utf8")), bytes: readFileSync(join(mediaDir, key)) };
       media.set(key, file);
       return file;
     } catch {
@@ -174,19 +209,19 @@ export function createSandbox(options = {}) {
     }
   }
   /** Sets the save of each change on or off. Off deletes the saved state: the next start is empty. */
-  function setAutosave(on) {
+  function setAutosave(on: unknown): boolean {
     if (!cfg.dataFile) throw new Error("This sandbox has no data file. Start it with the option dataFile.");
     saving = Boolean(on);
     if (saving) {
       writeNow();
       for (const file of media.values()) writeMedia(file);
     } else {
-      clearTimeout(saveTimer);
+      clearTimeout(saveTimer ?? undefined);
       saveTimer = null;
       try {
         // The file keeps only the choice, so that the next start does not save again.
         writeFileSync(cfg.dataFile, JSON.stringify({ autosave: false }));
-        rmSync(mediaDir, { recursive: true, force: true });
+        rmSync(mediaDir!, { recursive: true, force: true });
       } catch {
         // No file to delete.
       }
@@ -194,16 +229,16 @@ export function createSandbox(options = {}) {
     changed();
     return saving;
   }
-  function onChange(listener) {
+  function onChange(listener: () => void) {
     listeners.add(listener);
     return () => listeners.delete(listener);
   }
   /** Waits until `test()` gives a value that is not false, or until the time is over. Gives that value, or null. */
-  function waitFor(test, timeoutMs = 5000) {
-    return new Promise((resolve) => {
+  function waitFor<T>(test: () => T, timeoutMs = 5000): Promise<T | null> {
+    return new Promise<T | null>((resolve) => {
       const first = test();
       if (first) return resolve(first);
-      const done = (value) => { clearTimeout(timer); off(); resolve(value); };
+      const done = (value: T | null) => { clearTimeout(timer); off(); resolve(value); };
       const off = onChange(() => { const v = test(); if (v) done(v); });
       const timer = setTimeout(() => done(null), timeoutMs);
     });
@@ -216,7 +251,7 @@ export function createSandbox(options = {}) {
   }
 
   /** A new message id, in the form of the provider. */
-  const newId = (hint) => provider.messageId(ctx, hint);
+  const newId = (hint?: IdHint) => provider.messageId(ctx, hint);
 
   function seconds() {
     return String(Math.floor(cfg.now() / 1000));
@@ -226,12 +261,12 @@ export function createSandbox(options = {}) {
 
   function randomContact() {
     const { first, last } = NAME_SETS[cfg.names];
-    const pick = (list) => list[Math.floor(Math.random() * list.length)];
+    const pick = (list: string[]) => list[Math.floor(Math.random() * list.length)];
     return { name: `${pick(first)} ${pick(last)}` };
   }
 
-  function freeNumber(prefix) {
-    const tail = (n) => String(Math.floor(Math.random() * 10 ** n)).padStart(n, "0");
+  function freeNumber(prefix: string): string {
+    const tail = (n: number) => String(Math.floor(Math.random() * 10 ** n)).padStart(n, "0");
     for (let i = 0; i < 1000; i++) {
       let waId = `${prefix}${tail(8)}`;
       if (prefix.startsWith("1")) {
@@ -244,7 +279,7 @@ export function createSandbox(options = {}) {
     throw new Error("no free number");
   }
 
-  function addContact(input = {}) {
+  function addContact(input: NewContact = {}): Contact {
     const waId = digits(input.waId) || freeNumber(digits(input.prefix) || cfg.numberPrefix);
     if (waId.length < 7 || waId.length > 15) throw new Error("A number has 7 to 15 digits.");
     if (state.contacts[waId]) throw new Error("That number is in use.");
@@ -267,8 +302,8 @@ export function createSandbox(options = {}) {
   }
 
   /** Many contacts: `contacts` (a list of { name, waId }), or `names`, or `count`. A wrong or used number stops the call before a contact is made. */
-  function addContacts(input = {}) {
-    const out = [];
+  function addContacts(input: NewContacts = {}): Contact[] {
+    const out: Contact[] = [];
     if (Array.isArray(input.contacts)) {
       const list = input.contacts.slice(0, 500);
       const seen = new Set();
@@ -288,7 +323,7 @@ export function createSandbox(options = {}) {
     return out;
   }
 
-  function removeContact(waId) {
+  function removeContact(waId: string): boolean {
     if (!state.contacts[waId]) return false;
     delete state.contacts[waId];
     state.order = state.order.filter((id) => id !== waId);
@@ -299,13 +334,13 @@ export function createSandbox(options = {}) {
   function reset() {
     state = { contacts: {}, order: [], deliveries: [], seq: 0, prices: state.prices };
     media.clear();
-    if (saving) rmSync(mediaDir, { recursive: true, force: true });
+    if (saving) rmSync(mediaDir!, { recursive: true, force: true });
     clockOffset = 0;
     recording = null;
     changed();
   }
 
-  function windowOpen(contact) {
+  function windowOpen(contact: Contact): boolean {
     return contact.lastInboundAt > 0 && cfg.now() - contact.lastInboundAt < cfg.windowHours * 3600_000;
   }
 
@@ -313,9 +348,9 @@ export function createSandbox(options = {}) {
 
   // Webhooks in flight. A burst of contacts must not open more connections than a local app accepts.
   let inFlight = 0;
-  const line = [];
+  const line: Array<() => void> = [];
   async function takeSlot() {
-    if (cfg.concurrency > 0 && inFlight >= cfg.concurrency) await new Promise((resolve) => line.push(resolve));
+    if (cfg.concurrency > 0 && inFlight >= cfg.concurrency) await new Promise<void>((resolve) => line.push(resolve));
     else inFlight += 1;
   }
   function freeSlot() {
@@ -324,17 +359,17 @@ export function createSandbox(options = {}) {
     else inFlight -= 1;
   }
   /** Selects the set of names for the next random contacts. */
-  function setNames(value) {
+  function setNames(value: unknown): string {
     cfg.names = nameSet(value);
     changed();
     return cfg.names;
   }
 
-  function setConcurrency(value) {
+  function setConcurrency(value: unknown) {
     cfg.concurrency = Math.max(0, Math.floor(Number(value)) || 0);
     while (line.length > 0 && (cfg.concurrency === 0 || inFlight < cfg.concurrency)) {
       inFlight += 1;
-      line.shift()();
+      line.shift()!();
     }
     changed();
   }
@@ -343,7 +378,7 @@ export function createSandbox(options = {}) {
    * One webhook, with the faults that are on: a pause, a second copy, new tries after a failure.
    * `extra` goes to the provider with the payload: the contact and the message that the webhook is about.
    */
-  async function deliver(kind, payload, given = {}) {
+  async function deliver(kind: WebhookKind, payload: Json, given: DeliveryExtra = {}): Promise<Delivery> {
     // One id for the webhook and for each copy and new try of it.
     const extra = { ...given, deliveryId: randomUUID() };
     if (faults.delayMs > 0) await sleep(faults.delayMs);
@@ -364,10 +399,10 @@ export function createSandbox(options = {}) {
     return entry;
   }
 
-  async function post(kind, payload, fault, extra) {
+  async function post(kind: WebhookKind, payload: Json, fault: string | null, extra: DeliveryExtra): Promise<Delivery> {
     await takeSlot();
     const request = provider.request(ctx, kind, payload, extra);
-    const entry = { at: cfg.now(), kind, status: 0, error: null, ms: 0, fault, payload };
+    const entry: Delivery = { at: cfg.now(), kind, status: 0, error: null, ms: 0, fault, payload };
     const started = Date.now();
     try {
       const res = await cfg.fetch(request.url, { method: "POST", headers: request.headers, body: request.body });
@@ -377,7 +412,8 @@ export function createSandbox(options = {}) {
       else if (provider.answer && fault !== "duplicate") entry.error = (await provider.answer(ctx, kind, res, extra)) || null;
       else await res.body?.cancel?.();
     } catch (error) {
-      entry.error = `No answer from ${request.url}: ${error?.cause?.code ?? error?.message ?? error}`;
+      const e = error as ErrorLike;
+      entry.error = `No answer from ${request.url}: ${e?.cause?.code ?? e?.message ?? error}`;
     }
     freeSlot();
     entry.ms = Date.now() - started;
@@ -389,14 +425,15 @@ export function createSandbox(options = {}) {
 
   // ---- Prices ----
 
-  function categoryOf(record) {
+  function categoryOf(record: MessageRecord) {
     if (record.type !== "template") return "service";
-    const set = state.prices.templates[record.template?.name];
-    return CATEGORIES.includes(set) ? set : "utility";
+    // A missing name reads the key "undefined", as before.
+    const set = state.prices.templates[String(record.template?.name)];
+    return isCategory(set) ? set : "utility";
   }
   /** The price row of a number: the row with the longest start that fits. A row with an empty start fits all numbers. */
-  function priceRow(waId) {
-    let best = null;
+  function priceRow(waId: string): PriceRow | null {
+    let best: PriceRow | null = null;
     for (const row of state.prices.rows) {
       const prefix = digits(row.prefix);
       if (waId.startsWith(prefix) && (!best || prefix.length > digits(best.prefix).length)) best = row;
@@ -408,12 +445,12 @@ export function createSandbox(options = {}) {
    * Since 1 October 2026 Meta charges a service message, after this free number.
    */
   function freeIds() {
-    const free = new Set();
+    const free = new Set<string>();
     const limit = Number(state.prices.freeServicePerMonth ?? LIMITS.freeServicePerMonth);
-    const all = [];
+    const all: MessageRecord[] = [];
     for (const g of Object.values(state.contacts)) for (const m of g.messages) if (m.dir === "out" && m.status !== "failed" && categoryOf(m) === "service") all.push(m);
     all.sort((a, b) => a.at - b.at);
-    const used = new Map();
+    const used = new Map<string, number>();
     for (const m of all) {
       const month = new Date(m.at).toISOString().slice(0, 7);
       const n = used.get(month) ?? 0;
@@ -422,24 +459,24 @@ export function createSandbox(options = {}) {
     }
     return free;
   }
-  function pricingOf(record) {
+  function pricingOf(record: MessageRecord) {
     const category = categoryOf(record);
     if (category === "service" && freeIds().has(record.id)) return { billable: false, pricing_model: "PMP", type: "free_customer_service", category, subtype: "free_tier" };
     return { billable: true, pricing_model: "PMP", type: "regular", category };
   }
-  function costOf(record, contact, free) {
+  function costOf(record: MessageRecord, contact: Contact, free: Set<string> | undefined): number {
     if (record.dir !== "out" || record.status === "failed" || free?.has(record.id)) return 0;
     return Number(priceRow(contact.waId)?.[categoryOf(record)]) || 0;
   }
-  function setPrices(input = {}) {
-    const rows = [];
+  function setPrices(input: PricesInput = {}): Prices {
+    const rows: PriceRow[] = [];
     for (const row of Array.isArray(input.rows) ? input.rows.slice(0, 300) : state.prices.rows) {
-      const clean = { prefix: digits(row?.prefix), label: String(row?.label ?? "").slice(0, 40) };
+      const clean: PriceRow = { prefix: digits(row?.prefix), label: String(row?.label ?? "").slice(0, 40) };
       for (const c of CATEGORIES) clean[c] = Math.max(0, Number(row?.[c]) || 0);
       rows.push(clean);
     }
-    const templates = {};
-    for (const [name, category] of Object.entries(input.templates ?? state.prices.templates)) if (CATEGORIES.includes(category)) templates[String(name)] = category;
+    const templates: Prices["templates"] = {};
+    for (const [name, category] of Object.entries(input.templates ?? state.prices.templates)) if (isCategory(category)) templates[String(name)] = category;
     const free = input.freeServicePerMonth ?? state.prices.freeServicePerMonth ?? LIMITS.freeServicePerMonth;
     state.prices = { currency: String(input.currency ?? state.prices.currency).slice(0, 8) || "USD", freeServicePerMonth: Math.max(0, Math.floor(Number(free)) || 0), rows, templates };
     changed();
@@ -448,9 +485,9 @@ export function createSandbox(options = {}) {
 
   // ---- The record of a session ----
 
-  function note(waId, step) {
+  function note(waId: string | null, step: { do: Action } | { expect: Shape }) {
     if (!recording) return;
-    let key = null;
+    let key: string | null | undefined = null;
     if (waId) {
       key = recording.keys.get(waId);
       if (!key) {
@@ -463,7 +500,7 @@ export function createSandbox(options = {}) {
     changed();
   }
   /** How many messages of the same direction came after this one. 0: it is the last one. */
-  function backOf(contact, id, dir) {
+  function backOf(contact: Contact, id: string, dir: "in" | "out"): number {
     const list = contact.messages.filter((m) => m.dir === dir);
     const i = list.findIndex((m) => m.id === id);
     return i < 0 ? 0 : list.length - 1 - i;
@@ -473,9 +510,9 @@ export function createSandbox(options = {}) {
     changed();
     return true;
   }
-  function stopRecording() {
+  function stopRecording(): Session | null {
     if (!recording) return null;
-    const session = { format: SESSION_FORMAT, version: 1, graphVersion: GRAPH_VERSION, recordedAt: new Date(recording.startedAt).toISOString(), masks: DEFAULT_MASKS, contacts: recording.contacts, steps: recording.steps };
+    const session: Session = { format: SESSION_FORMAT, version: 1, graphVersion: GRAPH_VERSION, recordedAt: new Date(recording.startedAt).toISOString(), masks: DEFAULT_MASKS, contacts: recording.contacts, steps: recording.steps };
     recording = null;
     changed();
     return session;
@@ -492,15 +529,15 @@ export function createSandbox(options = {}) {
    * - { type: "location", latitude, longitude, name?, address? }
    * - { type: "unsupported", kind? }: a message of a kind that the Cloud API does not pass on. Default kind: "poll_creation".
    */
-  async function contactSends(waId, message) {
+  async function contactSends(waId: string, message: ContactMessage): Promise<MessageRecord> {
     const contact = state.contacts[waId];
     if (!contact) throw new Error("No contact with that number.");
     if (contact.noAccount) throw new Error("This number has no WhatsApp account. It cannot send a message.");
     if (contact.blocked) throw new Error("This contact blocked the business. Remove the block first.");
-    const record = { id: "", dir: "in", at: cfg.now(), type: message.type, status: "sent" };
-    /** The message in a form that each provider can read. */
-    const event = { contact, type: message.type };
-    let action = { type: message.type };
+    const record: MessageRecord = { id: "", dir: "in", at: cfg.now(), type: message.type, status: "sent" };
+    /** The message in a form that each provider can read. The core sets its id below. */
+    const event: InboundEvent = { contact, type: message.type, id: "" };
+    let action: Action = { type: message.type };
     let inChat = true;
 
     if (message.type === "text") {
@@ -576,30 +613,30 @@ export function createSandbox(options = {}) {
    * The contact deletes one of its messages for all. The business gets a `revoke` webhook. Meta sends this
    * webhook only to a number that also uses the WhatsApp Business app. No document says what other numbers get.
    */
-  async function contactDeletes(waId, messageId) {
+  async function contactDeletes(waId: string, messageId: unknown): Promise<boolean> {
     const contact = state.contacts[waId];
     const record = contact?.messages.find((m) => m.id === String(messageId) && m.dir === "in");
     if (!record) throw new Error("No message of the contact with that id.");
     if (!provider.revoke) throw new Error(`${provider.label} has no webhook for a deleted message.`);
     const payload = provider.revoke(ctx, { id: newId(), contact, record });
-    note(waId, { do: { type: "delete", back: backOf(contact, record.id, "in") } });
+    note(waId, { do: { type: "delete", back: backOf(contact!, record.id, "in") } });
     record.deleted = true;
     changed();
-    await deliver("message", payload, { contact, record });
+    await deliver("message", payload, { contact: contact!, record });
     return true;
   }
 
-  function addMedia(bytes, mime) {
+  function addMedia(bytes: Buffer, mime: unknown): MediaFile {
     const id = String(1_000_000_000_000 + Math.floor(Math.random() * 9e12));
-    const file = { id, at: cfg.now(), mime: String(mime || "application/octet-stream").split(";")[0].trim(), bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    const file: MediaFile = { id, at: cfg.now(), mime: String(mime || "application/octet-stream").split(";")[0].trim(), bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
     media.set(id, file);
     writeMedia(file);
     // Keep the memory use bounded: the oldest files go first.
-    while (media.size > 300) media.delete(media.keys().next().value);
+    while (media.size > 300) media.delete(media.keys().next().value!);
     return file;
   }
 
-  function closeWindow(waId) {
+  function closeWindow(waId: string): boolean {
     const contact = state.contacts[waId];
     if (!contact) return false;
     note(waId, { do: { type: "close-window" } });
@@ -609,7 +646,7 @@ export function createSandbox(options = {}) {
   }
 
   /** `flags`: { blocked?, noAccount? }. A blocked business and a number with no account get no message. */
-  function setContact(waId, flags = {}) {
+  function setContact(waId: string, flags: ContactFlags = {}): boolean {
     const contact = state.contacts[waId];
     if (!contact) return false;
     if (flags.blocked !== undefined && Boolean(flags.blocked) !== contact.blocked) {
@@ -622,7 +659,7 @@ export function createSandbox(options = {}) {
   }
 
   /** Moves the clock of the sandbox. All time rules use this clock: the window, the media addresses, the message times. */
-  function advanceClock(ms) {
+  function advanceClock(ms: number): number {
     clockOffset += Number(ms) || 0;
     note(null, { do: { type: "advance", hours: (Number(ms) || 0) / 3600_000 } });
     changed();
@@ -633,19 +670,19 @@ export function createSandbox(options = {}) {
     changed();
   }
 
-  function setFaults(input = {}) {
+  function setFaults(input: FaultsInput = {}): Faults {
     if (input.duplicate !== undefined) faults.duplicate = Math.max(0, Math.min(1, Number(input.duplicate) || 0));
     if (input.delayMs !== undefined) faults.delayMs = Math.max(0, Math.min(600_000, Number(input.delayMs) || 0));
     if (input.shuffleStatuses !== undefined) faults.shuffleStatuses = Boolean(input.shuffleStatuses);
     if (input.retry !== undefined) faults.retry = Boolean(input.retry);
-    if (input.graph !== undefined) faults.graph = ["rateLimit", "server"].includes(input.graph) ? input.graph : "none";
+    if (input.graph !== undefined) faults.graph = input.graph === "rateLimit" || input.graph === "server" ? input.graph : "none";
     if (input.graphRate !== undefined) faults.graphRate = Math.max(0, Math.min(1, Number(input.graphRate) || 0));
     changed();
     return { ...faults };
   }
 
   /** The person at the sandbox opened the chat: the messages of the business become read. */
-  async function contactReads(waId) {
+  async function contactReads(waId: string): Promise<boolean> {
     const contact = state.contacts[waId];
     if (!contact) return false;
     contact.unread = 0;
@@ -657,7 +694,7 @@ export function createSandbox(options = {}) {
   }
 
   /** One status webhook, when the provider has one for this status. `extra`: { reason, bare }. */
-  async function emitStatus(record, contact, status, extra = {}) {
+  async function emitStatus(record: MessageRecord, contact: Contact, status: RecordStatus, extra: { reason?: StatusReason; bare?: boolean } = {}) {
     const payload = provider.status(ctx, { record, contact, status, ...extra });
     if (payload) await deliver("status", payload, { contact, record, status });
   }
@@ -669,14 +706,14 @@ export function createSandbox(options = {}) {
    * The contact reads each message of the business after a pause. Then it taps a button, or it sends `text`
    * when the message has no button. A silent contact does nothing. `limit` stops a loop with a bot.
    */
-  function setAuto(waId, auto) {
+  function setAuto(waId: string, auto: AutoInput | null | undefined): boolean {
     const contact = state.contacts[waId];
     if (!contact) return false;
     if (!auto) contact.auto = null;
     else {
       const min = Math.max(0, Number(auto.minSeconds) || 0);
       contact.auto = {
-        buttons: ["first", "random", "none"].includes(auto.buttons) ? auto.buttons : "first",
+        buttons: auto.buttons === "first" || auto.buttons === "random" || auto.buttons === "none" ? auto.buttons : "first",
         text: String(auto.text ?? "").slice(0, 1000),
         minSeconds: min,
         maxSeconds: Math.max(min, Number(auto.maxSeconds) || 0),
@@ -689,13 +726,13 @@ export function createSandbox(options = {}) {
     return true;
   }
   /** The same autopilot for many contacts. `silentShare` (0 to 1) of them become silent. */
-  function setAutoMany(input = {}) {
+  function setAutoMany(input: AutoManyInput = {}): number {
     const ids = (Array.isArray(input.waIds) ? input.waIds.map(digits) : [...state.order]).filter((id) => state.contacts[id]);
     for (const id of ids) setAuto(id, input.auto ? { ...input.auto, silent: chance(Number(input.silentShare) || 0) } : null);
     return ids.length;
   }
-  function autoAnswer(contact, record) {
-    const auto = contact.auto;
+  function autoAnswer(contact: Contact, record: MessageRecord) {
+    const auto: Auto | null = contact.auto;
     if (!auto || auto.silent || auto.done >= auto.limit) return;
     const wait = (auto.minSeconds + cfg.random() * (auto.maxSeconds - auto.minSeconds)) * 1000;
     const timer = setTimeout(async () => {
@@ -719,7 +756,7 @@ export function createSandbox(options = {}) {
 
   // ---- The business writes to a contact (the Graph API) ----
 
-  function setTyping(contact, on) {
+  function setTyping(contact: Contact, on: boolean) {
     clearTimeout(typingTimers.get(contact.waId));
     typingTimers.delete(contact.waId);
     contact.typing = on;
@@ -734,13 +771,13 @@ export function createSandbox(options = {}) {
   }
 
   /** A new message of the business, before the provider fills it. */
-  const newRecord = (type, hint) => ({ id: newId(hint), dir: "out", at: cfg.now(), type, status: "sent" });
+  const newRecord = (type: string, hint?: IdHint): MessageRecord => ({ id: newId(hint), dir: "out", at: cfg.now(), type, status: "sent" });
 
   /** The kind of request failure that is on, when this request gets it. If not: null. */
   const requestFault = () => (faults.graph !== "none" && chance(faults.graphRate) ? faults.graph : null);
 
   /** The business marks a message of a contact as read. `typing` also shows the typing indicator. False: no such message. */
-  function businessReads(messageId, typing) {
+  function businessReads(messageId: unknown, typing: unknown): boolean {
     const target = String(messageId ?? "");
     const contact = Object.values(state.contacts).find((g) => g.messages.some((m) => m.id === target && m.dir === "in"));
     if (!contact) return false;
@@ -751,7 +788,7 @@ export function createSandbox(options = {}) {
   }
 
   /** The business puts a reaction on a message of a contact. An empty emoji removes it. False: no such message. */
-  function businessReacts(to, messageId, emojiInput, record) {
+  function businessReacts(to: string, messageId: unknown, emojiInput: unknown, record: MessageRecord): boolean {
     const contact = state.contacts[to];
     const message = contact?.messages.find((m) => m.id === String(messageId ?? "") && m.dir === "in");
     if (!message) return false;
@@ -760,7 +797,7 @@ export function createSandbox(options = {}) {
     else delete message.reactionOut;
     note(to, { expect: { type: "reaction", text: emoji } });
     changed();
-    setImmediate(() => emitStatus(record, contact, "sent", { bare: true }));
+    setImmediate(() => emitStatus(record, contact!, "sent", { bare: true }));
     return true;
   }
 
@@ -770,7 +807,7 @@ export function createSandbox(options = {}) {
    * `quiet`: no status webhook for a failure, for a provider that refuses the request itself.
    * Gives `{ contact, record, outcome }`. The outcome is "ok", "lost" or "outside". The statuses go out later.
    */
-  function businessMessage({ to, record, kind = "text", template = false, quoteId, warnings, version, quiet = false }) {
+  function businessMessage({ to, record, kind = "text", template = false, quoteId, warnings, version, quiet = false }: BusinessMessageInput) {
     // Meta accepts a message to a number that has no chat with the business. The sandbox makes
     // that contact, so that a template to a new number is visible.
     const contact = state.contacts[to] ?? addContact({ waId: to, name: `+${to}` });
@@ -778,7 +815,7 @@ export function createSandbox(options = {}) {
       const quoted = contact.messages.find((m) => m.id === String(quoteId));
       if (quoted) record.quote = { id: quoted.id, text: quoted.text || `[${quoted.type}]` };
     }
-    if (warnings?.length > 0) record.warnings = warnings;
+    if ((warnings?.length ?? 0) > 0) record.warnings = warnings;
     if (version) {
       record.version = version;
       versions.add(version);
@@ -806,23 +843,23 @@ export function createSandbox(options = {}) {
         if (!quiet) await emitStatus(record, contact, "failed", { reason: lost ? "undeliverable" : "outsideWindow" });
         return;
       }
-      const order = faults.shuffleStatuses ? ["delivered", "sent"] : ["sent", "delivered"];
+      const order: RecordStatus[] = faults.shuffleStatuses ? ["delivered", "sent"] : ["sent", "delivered"];
       for (const status of order) await emitStatus(record, contact, status);
       autoAnswer(contact, record);
     });
-    return { contact, record, outcome: lost ? "lost" : outside ? "outside" : "ok" };
+    return { contact, record, outcome: lost ? "lost" : outside ? "outside" : "ok" } as const;
   }
 
   // ---- The view of the state for an interface ----
 
-  function snapshot() {
+  function snapshot(): SandboxState {
     const totals = { text: 0, interactive: 0, template: 0, media: 0, other: 0, failed: 0, cost: 0, free: 0, warnings: 0 };
     const categories = Object.fromEntries(CATEGORIES.map((c) => [c, { count: 0, cost: 0 }]));
     const templates = new Set(Object.keys(state.prices.templates));
     const free = freeIds();
     const contacts = state.order.map((id) => state.contacts[id]).filter(Boolean).map((g) => {
       let cost = 0;
-      const messages = g.messages.map((m) => {
+      const messages = g.messages.map((m): MessageView => {
         if (m.dir !== "out") return m;
         if (m.template) templates.add(m.template.name);
         if (m.warnings) totals.warnings += m.warnings.length;
@@ -834,7 +871,7 @@ export function createSandbox(options = {}) {
         if (free.has(m.id)) totals.free += 1;
         return { ...m, category, cost: price, ...(free.has(m.id) ? { free: true } : {}) };
       });
-      for (const k of ["text", "interactive", "template", "media", "other", "failed"]) totals[k] += g.counts[k] ?? 0;
+      for (const k of ["text", "interactive", "template", "media", "other", "failed"] as const) totals[k] += g.counts[k] ?? 0;
       totals.cost += cost;
       return { ...g, messages, cost, windowOpen: windowOpen(g) };
     });
@@ -856,11 +893,11 @@ export function createSandbox(options = {}) {
 
   // ---- HTTP ----
 
-  function readBody(req) {
+  function readBody(req: IncomingMessage): Promise<Buffer> {
     return new Promise((resolve, reject) => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       let size = 0;
-      req.on("data", (chunk) => {
+      req.on("data", (chunk: Buffer) => {
         size += chunk.length;
         if (size > MAX_BODY) {
           reject(new Error("The body is too large."));
@@ -874,20 +911,20 @@ export function createSandbox(options = {}) {
     });
   }
 
-  function send(res, status, json) {
+  function send(res: ServerResponse, status: number, json: unknown) {
     const body = JSON.stringify(json);
     res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
     res.end(body);
   }
 
-  async function jsonBody(req) {
+  async function jsonBody(req: IncomingMessage): Promise<Json> {
     const raw = await readBody(req);
     if (raw.length === 0) return {};
     return JSON.parse(raw.toString("utf8"));
   }
 
   /** True when `given` is the token. The compare takes the same time for each wrong value. */
-  function isToken(given) {
+  function isToken(given: unknown): boolean {
     const a = createHash("sha256").update(String(given ?? "")).digest();
     const b = createHash("sha256").update(cfg.token).digest();
     return timingSafeEqual(a, b);
@@ -896,13 +933,13 @@ export function createSandbox(options = {}) {
    * True when the request has the token in its header. No token set: each request passes.
    * A cookie is not used: a browser sends a cookie of localhost to each port of localhost.
    */
-  function allowed(req) {
+  function allowed(req: IncomingMessage): boolean {
     if (!cfg.token) return true;
     const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
-    return Boolean(bearer) && isToken(bearer[1]);
+    return !!bearer && isToken(bearer[1]);
   }
 
-  async function handle(req, res) {
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const method = req.method ?? "GET";
@@ -910,7 +947,7 @@ export function createSandbox(options = {}) {
     // The interface.
     if (method === "GET" && (path === "/" || path === "/plain")) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-      res.end(readFileSync(join(HERE, path === "/" ? "ui.html" : "plain.html")));
+      res.end(page(path === "/" ? "ui" : "plain"));
       return;
     }
 
@@ -998,7 +1035,7 @@ export function createSandbox(options = {}) {
     // With spreadSeconds, each contact sends at a random moment of that time, and the call answers at once.
     if (path === "/api/broadcast" && method === "POST") {
       const body = await jsonBody(req);
-      const ids = (Array.isArray(body.waIds) ? body.waIds.map(digits) : [...state.order]).filter((id) => state.contacts[id] && !state.contacts[id].noAccount && !state.contacts[id].blocked);
+      const ids: string[] = (Array.isArray(body.waIds) ? body.waIds.map(digits) : [...state.order]).filter((id: string) => state.contacts[id] && !state.contacts[id].noAccount && !state.contacts[id].blocked);
       const spread = Math.max(0, Number(body.spreadSeconds) || 0) * 1000;
       if (!String(body.text ?? "")) return send(res, 400, { error: "The text is empty." });
       if (spread > 0) {
@@ -1044,29 +1081,34 @@ export function createSandbox(options = {}) {
   });
 
   /** What a provider can use of the core. */
-  const ctx = {
+  const ctx: ProviderContext = {
     cfg, faults, digits, seconds, now: () => cfg.now(), random: () => cfg.random(),
     nextSeq: () => { state.seq += 1; return state.seq; },
-    contact: (waId) => state.contacts[digits(waId)] ?? null,
+    contact: (waId: unknown) => state.contacts[digits(waId)] ?? null,
     contacts: () => Object.values(state.contacts),
     /** True when a message that is not a template can go to this number now. */
-    windowOpen: (waId) => { const contact = state.contacts[digits(waId)]; return Boolean(contact) && windowOpen(contact); },
+    windowOpen: (waId: unknown) => { const contact = state.contacts[digits(waId)]; return Boolean(contact) && windowOpen(contact); },
     /** The address of this sandbox, for an address in a webhook. */
-    origin: () => `http://localhost:${server.address()?.port ?? 8790}`,
+    origin: () => {
+      // A pipe address is a string, and has no port.
+      const address = server.address();
+      return `http://localhost:${(address && typeof address === "object" ? address.port : undefined) ?? 8790}`;
+    },
     getMedia, addMedia, pricingOf, newRecord, requestFault, businessReads, businessReacts, businessMessage, setTyping, changed,
     readBody, jsonBody, send,
   };
 
-  const self = {
+  const self: Sandbox = {
     server, config: cfg, snapshot, onChange, waitFor, provider,
     /** The lines of the start text that say how the app under test connects: a list of [label, value]. */
-    lines: (port) => provider.lines(ctx, port),
-    addContact, addContacts, removeContact, setContact, contact: (waId) => state.contacts[digits(waId)] ?? null,
+    lines: (port: number) => provider.lines(ctx, port),
+    addContact, addContacts, removeContact, setContact, contact: (waId: unknown) => state.contacts[digits(waId)] ?? null,
     contactSends, contactReads, contactDeletes, addMedia, closeWindow, reset,
     /** One send request in the Meta format. Only for a provider with that format. */
-    businessSends: (phoneNumberId, body, version) => provider.send(ctx, phoneNumberId, body, version),
+    // A provider with no `send` throws a TypeError here, as before.
+    businessSends: (phoneNumberId: string, body: Json, version?: string | null) => provider.send!(ctx, phoneNumberId, body, version),
     advanceClock, resetClock, setAutosave, setNames, flush: writeNow, setFaults, setPrices, setAuto, setAutoMany, startRecording, stopRecording,
-    replay: (session, options) => replay(self, session, options),
+    replay: (session: Session, options?: ReplayOptions) => replay(self, session, options),
   };
   return self;
 }

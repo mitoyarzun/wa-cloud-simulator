@@ -1,16 +1,18 @@
 // The wire format of the WhatsApp Cloud API of Meta: the Graph API requests of the app, and the webhooks to it.
-// The core of the sandbox (contacts, chats, the clock, the window, the faults) is in ../sandbox.mjs.
+// The core of the sandbox (contacts, chats, the clock, the window, the faults) is in ../sandbox.ts.
 //
 // Some providers sell the Cloud API with the same format behind a different address and a different key.
-// `metaProvider(options)` makes such a variant: see ./index.mjs.
+// `metaProvider(options)` makes such a variant: see ./index.ts.
 
 import { createHmac, randomBytes } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 
-import { LIMITS, REQUEST_ERRORS, UNSUPPORTED, statusError } from "../meta.mjs";
-import { lint } from "../lint.mjs";
+import { LIMITS, REQUEST_ERRORS, UNSUPPORTED, statusError } from "../meta.js";
+import { lint } from "../lint.js";
+import type { Contact, GraphReply, InboundEvent, Json, MessageKind, MetaProvider, MetaProviderOptions, ProviderContext, StatusInput } from "../types.js";
 
 /** The Graph error envelope. */
-export function graphError(status, code, message, details) {
+export function graphError(status: number, code: number, message: string, details?: string): GraphReply {
   return {
     status,
     json: {
@@ -28,7 +30,7 @@ export function graphError(status, code, message, details) {
 const MEDIA_TYPES = ["image", "video", "audio", "document"];
 
 /** The outer part of a webhook in the Meta format. */
-export function envelope(ctx, value) {
+export function envelope(ctx: ProviderContext, value: Record<string, unknown>) {
   const { cfg } = ctx;
   return {
     object: "whatsapp_business_account",
@@ -54,23 +56,23 @@ export function envelope(ctx, value) {
  * A message of a contact in the Meta format. `e`: { id, contact, type, text, button, file, caption, filename,
  * voice, target, emoji, location, kind, quoted }.
  */
-export function messageWire(ctx, e) {
+export function messageWire(ctx: ProviderContext, e: InboundEvent): Record<string, unknown> {
   const { cfg } = ctx;
-  const wire = { from: e.contact.waId, id: e.id, timestamp: ctx.seconds(), type: e.type };
+  const wire: Record<string, unknown> = { from: e.contact.waId, id: e.id, timestamp: ctx.seconds(), type: e.type };
   if (e.type === "text") {
     wire.text = { body: e.text };
   } else if (e.type === "button") {
     wire.type = "interactive";
-    wire.interactive = { type: "button_reply", button_reply: { id: e.button.id, title: e.button.title } };
-    if (e.button.contextId) wire.context = { from: cfg.displayNumber, id: e.button.contextId };
+    wire.interactive = { type: "button_reply", button_reply: { id: e.button!.id, title: e.button!.title } };
+    if (e.button!.contextId) wire.context = { from: cfg.displayNumber, id: e.button!.contextId };
   } else if (MEDIA_TYPES.includes(e.type)) {
-    const part = { mime_type: e.file.mime, sha256: e.file.sha256, id: e.file.id };
+    const part: Record<string, unknown> = { mime_type: e.file!.mime, sha256: e.file!.sha256, id: e.file!.id };
     if (e.caption) part.caption = e.caption;
     if (e.type === "document" && e.filename) part.filename = e.filename;
     if (e.type === "audio" && e.voice) part.voice = true;
     wire[e.type] = part;
   } else if (e.type === "reaction") {
-    wire.reaction = { message_id: e.target.id, ...(e.emoji ? { emoji: e.emoji } : {}) };
+    wire.reaction = { message_id: e.target!.id, ...(e.emoji ? { emoji: e.emoji } : {}) };
   } else if (e.type === "location") {
     wire.location = e.location;
   } else if (e.type === "unsupported") {
@@ -82,13 +84,13 @@ export function messageWire(ctx, e) {
 }
 
 /** A status of a message of the business in the Meta format. `reason`: the kind of failure. `bare`: no price part. */
-export function statusWire(ctx, { record, contact, status, reason, bare }) {
+export function statusWire(ctx: ProviderContext, { record, contact, status, reason, bare }: StatusInput) {
   return {
     id: record.id,
     status,
     timestamp: ctx.seconds(),
     recipient_id: contact.waId,
-    ...(bare ? {} : status === "failed" ? { errors: [statusError(reason)] } : status === "read" ? {} : { pricing: ctx.pricingOf(record) }),
+    ...(bare ? {} : status === "failed" ? { errors: [statusError(reason!)] } : status === "read" ? {} : { pricing: ctx.pricingOf(record) }),
   };
 }
 
@@ -109,18 +111,18 @@ export function statusWire(ctx, { record, contact, status, reason, bare }) {
  * - lines(ctx, port): the lines of the start text that say how the app connects.
  * - overrides: functions that replace those of the provider object, for example `inbound`, `status`, `request`.
  */
-export function metaProvider(options = {}) {
-  const route = options.route ?? ((path) => {
+export function metaProvider(options: MetaProviderOptions = {}): MetaProvider {
+  const route = options.route ?? ((path: string) => {
     const graph = /^\/(v\d+\.\d+)\/(.+)$/.exec(path);
     return graph ? { version: graph[1], parts: graph[2].split("/") } : null;
   });
-  const authorized = options.authorized ?? ((req) => /^Bearer \S+/.test(req.headers.authorization ?? ""));
+  const authorized = options.authorized ?? ((req: IncomingMessage) => /^Bearer \S+/.test(req.headers.authorization ?? ""));
   const unauthorized = options.unauthorized ?? (() => graphError(401, 190, "Invalid OAuth access token - Cannot parse access token"));
-  const sign = options.sign ?? ((ctx, body) => ({ "x-hub-signature-256": `sha256=${createHmac("sha256", ctx.cfg.appSecret).update(body).digest("hex")}` }));
-  const from = (contact) => [{ profile: { name: contact.name }, wa_id: contact.waId }];
+  const sign = options.sign ?? ((ctx: ProviderContext, body: string) => ({ "x-hub-signature-256": `sha256=${createHmac("sha256", ctx.cfg.appSecret).update(body).digest("hex")}` }));
+  const from = (contact: Contact) => [{ profile: { name: contact.name }, wa_id: contact.waId }];
 
   /** One send request of the app: `POST /<phone number id>/messages`. Gives `{ status, json }`. */
-  function send(ctx, phoneNumberId, body, version) {
+  function send(ctx: ProviderContext, phoneNumberId: string, body: Json, version?: string | null): GraphReply {
     const { cfg } = ctx;
     if (phoneNumberId !== cfg.phoneNumberId) {
       return graphError(400, 100, `Unsupported post request. Object with ID '${phoneNumberId}' does not exist.`);
@@ -139,7 +141,7 @@ export function metaProvider(options = {}) {
     if (!to) return graphError(400, 100, "(#100) The parameter to is required.");
     const type = String(body.type ?? "text");
     const record = ctx.newRecord(type);
-    let kind = "text";
+    let kind: MessageKind = "text";
 
     if (type === "text") {
       const text = body.text?.body;
@@ -186,7 +188,7 @@ export function metaProvider(options = {}) {
       record.template = {
         name: t.name,
         language: t.language.code,
-        params: (Array.isArray(t.components) ? t.components : []).flatMap((c) => (Array.isArray(c?.parameters) ? c.parameters.map((p) => ({ component: c.type, value: p?.text ?? p?.type })) : [])),
+        params: (Array.isArray(t.components) ? t.components : []).flatMap((c: Json) => (Array.isArray(c?.parameters) ? c.parameters.map((p: Json) => ({ component: c.type, value: p?.text ?? p?.type })) : [])),
       };
     } else if (type === "location") {
       kind = "other";
@@ -204,7 +206,7 @@ export function metaProvider(options = {}) {
     const closed = options.closedWindow && type !== "template" && !ctx.windowOpen(to);
     ctx.businessMessage({ to, record, kind, template: type === "template", quoteId: body.context?.message_id, warnings: lint(body), version, quiet: Boolean(closed) });
     options.onSent?.(ctx, record, body);
-    if (closed) return options.closedWindow(ctx);
+    if (closed) return options.closedWindow!(ctx);
     return { status: 200, json: { messaging_product: "whatsapp", contacts: [{ input: String(body.to), wa_id: to }], messages: [{ id: record.id }] } };
   }
 
@@ -256,11 +258,11 @@ export function metaProvider(options = {}) {
       if (await options.routes?.(ctx, http)) return true;
       const found = route(path, ctx, req);
       if (!found) return false;
-      const reply = (out) => { ctx.send(res, out.status, out.json); return true; };
+      const reply = (out: GraphReply) => { ctx.send(res, out.status, out.json); return true; };
       if (!authorized(req)) return reply(unauthorized());
       const { parts, version } = found;
       if (method === "POST" && parts.length === 2 && parts[1] === "messages") {
-        let body;
+        let body: Json;
         try {
           body = await ctx.jsonBody(req);
         } catch {
