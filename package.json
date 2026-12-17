@@ -1,0 +1,45 @@
+{
+  "name": "wa-cloud-simulator",
+  "version": "0.1.0",
+  "description": "A local stand-in for the WhatsApp Cloud API, with fake contacts that you control. Not affiliated with Meta or WhatsApp.",
+  "keywords": [
+    "whatsapp",
+    "cloud-api",
+    "simulator",
+    "sandbox",
+    "webhook",
+    "testing",
+    "mock"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mitoyarzun/wa-cloud-simulator.git"
+  },
+  "homepage": "https://github.com/mitoyarzun/wa-cloud-simulator#readme",
+  "bugs": "https://github.com/mitoyarzun/wa-cloud-simulator/issues",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "wa-cloud-simulator": "bin/wa-cloud-simulator.mjs",
+    "wacs": "bin/wa-cloud-simulator.mjs"
+  },
+  "exports": {
+    ".": "./src/sandbox.mjs",
+    "./testing": "./src/testing.mjs",
+    "./session": "./src/session.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "docs",
+    "examples",
+    "!docs/media"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node bin/wa-cloud-simulator.mjs",
+    "test": "node --test"
+  }
+}

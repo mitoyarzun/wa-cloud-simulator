@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wa-cloud-simulator</title>
+<style>
+:root{--bg:#0e1a20;--panel:#14252d;--raised:#1c333d;--line:#2c4a57;--text:#e8eff2;--muted:#9fb3bc;--in:#1f3d48;--out:#1d5a48;--accent:#5fd3a4;--bad:#f08a7b;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-rows:auto 1fr}
+button,input,textarea{font:inherit;color:inherit}
+button{background:var(--raised);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input,textarea{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:16px;margin:0;font-weight:600}
+.stat{color:var(--muted)}
+.stat b{color:var(--text);font-weight:600}
+.bad{color:var(--bad)}
+.grow{flex:1}
+main{display:grid;grid-template-columns:260px 1fr 300px;min-height:0}
+aside,section{min-height:0;overflow:auto}
+#contacts{border-right:1px solid var(--line);background:var(--panel)}
+#log{border-left:1px solid var(--line);background:var(--panel);padding:8px;font-size:12px}
+.contact{display:flex;gap:8px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:9px 12px}
+.contact.on{background:var(--raised)}
+.contact .n{flex:1;min-width:0}
+.contact .n div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.small{font-size:12px;color:var(--muted)}
+.badge{background:var(--accent);color:#06281c;border-radius:10px;min-width:20px;padding:0 6px;text-align:center;font-weight:600;font-size:12px}
+#chat{display:grid;grid-template-rows:auto 1fr auto;min-height:0}
+#head{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
+#msgs{overflow:auto;padding:14px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:min(78%,520px);padding:7px 10px;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.m.in{align-self:flex-end;background:var(--out)}
+.m.out{align-self:flex-start;background:var(--in)}
+.m.failed{border:1px solid var(--bad)}
+.m img,.m video{display:block;max-width:100%;max-height:260px;border-radius:6px;margin-bottom:4px}
+.m .meta{font-size:11px;color:var(--muted);margin-top:3px}
+.m .btns{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.m .btns button,.m .btns a{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;text-align:center;color:var(--accent);text-decoration:none}
+.tpl{font-size:12px;color:var(--muted)}
+#compose{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line);align-items:flex-end}
+#compose textarea{flex:1;resize:none;height:38px}
+#empty{padding:40px;color:var(--muted)}
+.row{border-bottom:1px solid var(--line);padding:5px 0}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;width:min(440px,92vw)}
+dialog form{display:flex;flex-direction:column;gap:10px}
+dialog label{display:flex;flex-direction:column;gap:4px}
+dialog .acts{display:flex;gap:8px;justify-content:flex-end}
+@media (max-width:900px){main{grid-template-columns:200px 1fr}#log{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>wa-cloud-simulator</h1>
+  <span class="stat" id="target"></span>
+  <span class="stat" id="totals"></span>
+  <span class="grow"></span>
+  <button id="b-add">Add contact</button>
+  <button id="b-many">Add many</button>
+  <button id="b-all">Send as all</button>
+  <button id="b-reset">Reset</button>
+</header>
+<main>
+  <aside id="contacts"></aside>
+  <section id="chat">
+    <div id="head"></div>
+    <div id="msgs"><div id="empty">Add a contact, then write to the business as that contact.</div></div>
+    <form id="compose" hidden>
+      <textarea id="text" placeholder="Message as this contact" aria-label="Message as this contact"></textarea>
+      <button type="button" id="b-fake" title="Send a generated picture">Fake photo</button>
+      <button type="button" id="b-file">File</button>
+      <input type="file" id="file" hidden>
+      <button type="submit">Send</button>
+    </form>
+  </section>
+  <aside id="log"></aside>
+</main>
+
+<dialog id="d-add"><form method="dialog">
+  <label>Name <input id="add-name" placeholder="Empty: a random name"></label>
+  <label>Number, digits only <input id="add-number" inputmode="numeric" placeholder="Empty: a random number"></label>
+  <div class="acts"><button value="no">Cancel</button><button value="ok">Add</button></div>
+</form></dialog>
+<dialog id="d-many"><form method="dialog">
+  <label>How many contacts with random names <input id="many-count" type="number" min="1" max="500" value="10"></label>
+  <label>Or one name on each line <textarea id="many-names" rows="5"></textarea></label>
+  <label>Start of the numbers <input id="many-prefix" inputmode="numeric"></label>
+  <div class="acts"><button value="no">Cancel</button><button value="ok">Add</button></div>
+</form></dialog>
+<dialog id="d-all"><form method="dialog">
+  <label>Each contact sends this text <input id="all-text"></label>
+  <div class="acts"><button value="no">Cancel</button><button value="ok">Send</button></div>
+</form></dialog>
+<dialog id="d-reset"><form method="dialog">
+  <p>Delete all contacts and chats of the sandbox?</p>
+  <div class="acts"><button value="no">Cancel</button><button value="ok">Delete</button></div>
+</form></dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let state = null;
+let current = localStorage.getItem("wacs-current");
+let shown = "";
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+async function api(method, path, body, raw) {
+  const res = await fetch(path, { method, headers: raw ? { "content-type": raw } : body ? { "content-type": "application/json" } : {}, body: raw ? body : body ? JSON.stringify(body) : undefined });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || res.statusText);
+  return json;
+}
+function time(at) {
+  return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+async function load() {
+  state = await api("GET", "/api/state");
+  if (!state.contacts.some((g) => g.waId === current)) current = state.contacts[0]?.waId ?? null;
+  render();
+}
+
+function render() {
+  const c = state.config, t = state.totals;
+  const last = state.deliveries[state.deliveries.length - 1];
+  $("target").textContent = "";
+  $("target").append("Webhooks to ", el("b", "", c.webhookUrl), c.signed ? "" : " (not signed)");
+  if (last && last.error) $("target").append(el("span", "bad", " · last one failed"));
+  $("totals").textContent = "";
+  $("totals").append("Business messages: ", el("b", "", String(t.text + t.interactive + t.template + t.media)), ` (text ${t.text}, buttons ${t.interactive}, template ${t.template}, media ${t.media}) · failed ${t.failed}`);
+
+  const list = $("contacts");
+  list.textContent = "";
+  for (const g of state.contacts) {
+    const b = el("button", "contact" + (g.waId === current ? " on" : ""));
+    const n = el("div", "n");
+    n.append(el("div", "", g.name), el("div", "small", "+" + g.waId));
+    b.append(n);
+    if (g.unread > 0 && g.waId !== current) b.append(el("span", "badge", String(g.unread)));
+    b.onclick = () => { current = g.waId; localStorage.setItem("wacs-current", current); render(); };
+    list.append(b);
+  }
+
+  const g = state.contacts.find((x) => x.waId === current);
+  $("compose").hidden = !g;
+  const head = $("head");
+  head.textContent = "";
+  const msgs = $("msgs");
+  if (!g) { msgs.textContent = ""; msgs.append(el("div", "", "Add a contact, then write to the business as that contact.")); msgs.firstChild.id = "empty"; shown = ""; renderLog(); return; }
+  const who = el("div", "grow");
+  who.append(el("div", "", g.name + (g.typing ? " · the business is typing…" : "")), el("div", "small", `+${g.waId} · window ${g.windowOpen ? "open" : "closed"} · ${g.counts.text + g.counts.interactive + g.counts.template + g.counts.media} business messages`));
+  const close = el("button", "", "Close the window");
+  close.title = `Act as if ${c.windowHours} hours passed since the last message of this contact`;
+  close.onclick = () => api("POST", `/api/contacts/${g.waId}/close-window`);
+  const del = el("button", "", "Remove");
+  del.onclick = () => api("DELETE", `/api/contacts/${g.waId}`);
+  head.append(who, close, del);
+
+  const key = g.waId + ":" + g.messages.map((m) => m.id + m.status + (m.webhook ? m.webhook.ok : "")).join(",");
+  if (key !== shown) {
+    shown = key;
+    msgs.textContent = "";
+    for (const m of g.messages) msgs.append(bubble(g, m));
+    msgs.scrollTop = msgs.scrollHeight;
+  }
+  if (g.unread > 0 && document.visibilityState === "visible") api("POST", `/api/contacts/${g.waId}/read`).catch(() => {});
+  renderLog();
+}
+
+function bubble(g, m) {
+  const b = el("div", `m ${m.dir}${m.status === "failed" || (m.webhook && !m.webhook.ok) ? " failed" : ""}`);
+  if (m.media) {
+    const isVideo = m.type === "video" || (m.media.mime || "").startsWith("video");
+    const isImage = m.type === "image" || (m.media.mime || "").startsWith("image");
+    if (isImage || isVideo) {
+      const node = el(isVideo ? "video" : "img");
+      node.src = m.media.url;
+      if (isVideo) node.controls = true;
+      b.append(node);
+    } else b.append(el("div", "tpl", `[${m.type}]`));
+  }
+  if (m.template) {
+    b.append(el("div", "tpl", `Template ${m.template.name} (${m.template.language})`));
+    for (const p of m.template.params) b.append(el("div", "", `${p.component}: ${p.value}`));
+  }
+  if (m.text) b.append(el("div", "", m.text));
+  if (m.buttons || m.link) {
+    const row = el("div", "btns");
+    for (const btn of m.buttons || []) {
+      const node = el("button", "", btn.title);
+      node.onclick = () => api("POST", `/api/contacts/${g.waId}/messages`, { type: "button", id: btn.id, title: btn.title, contextId: m.id }).catch(fail);
+      row.append(node);
+    }
+    if (m.link) {
+      const a = el("a", "", m.link.label + " ↗");
+      a.href = m.link.url; a.target = "_blank"; a.rel = "noreferrer";
+      row.append(a);
+    }
+    b.append(row);
+  }
+  let meta = time(m.at) + (m.dir === "out" ? " · " + m.status : m.status === "read" ? " · read" : "");
+  if (m.error) meta += " · " + m.error;
+  if (m.webhook && !m.webhook.ok) meta += " · webhook failed: " + m.webhook.error;
+  b.append(el("div", "meta", meta));
+  return b;
+}
+
+function renderLog() {
+  const log = $("log");
+  log.textContent = "";
+  log.append(el("div", "small", "Webhooks, newest first"));
+  for (const d of [...state.deliveries].reverse()) {
+    const row = el("div", "row" + (d.error ? " bad" : ""));
+    row.textContent = `${time(d.at)} ${d.kind} → ${d.status || "no answer"} (${d.ms} ms)${d.error ? " " + d.error : ""}`;
+    log.append(row);
+  }
+}
+
+function fail(error) {
+  const log = $("log");
+  log.prepend(el("div", "row bad", String(error.message || error)));
+}
+
+$("compose").onsubmit = async (event) => {
+  event.preventDefault();
+  const text = $("text").value.trim();
+  if (!text || !current) return;
+  $("text").value = "";
+  api("POST", `/api/contacts/${current}/messages`, { type: "text", text }).catch(fail);
+};
+$("text").onkeydown = (event) => {
+  if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); $("compose").requestSubmit(); }
+};
+$("b-file").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  const file = $("file").files[0];
+  if (!file || !current) return;
+  const caption = $("text").value.trim();
+  $("text").value = "";
+  api("POST", `/api/contacts/${current}/media?caption=${encodeURIComponent(caption)}&filename=${encodeURIComponent(file.name)}`, file, file.type || "application/octet-stream").catch(fail);
+  $("file").value = "";
+};
+// A generated picture: a colour field with the name of the contact and the time. No file is necessary.
+$("b-fake").onclick = () => {
+  const g = state.contacts.find((x) => x.waId === current);
+  if (!g) return;
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200; canvas.height = 900;
+  const ctx = canvas.getContext("2d");
+  const hue = Math.floor(Math.random() * 360);
+  const grad = ctx.createLinearGradient(0, 0, 1200, 900);
+  grad.addColorStop(0, `hsl(${hue} 60% 45%)`);
+  grad.addColorStop(1, `hsl(${(hue + 70) % 360} 60% 25%)`);
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, 1200, 900);
+  for (let i = 0; i < 14; i++) {
+    ctx.fillStyle = `hsla(${(hue + i * 25) % 360} 70% 70% / .35)`;
+    ctx.beginPath(); ctx.arc(Math.random() * 1200, Math.random() * 900, 30 + Math.random() * 140, 0, 7); ctx.fill();
+  }
+  ctx.fillStyle = "#fff"; ctx.font = "600 64px system-ui"; ctx.fillText(g.name, 60, 780);
+  ctx.font = "36px system-ui"; ctx.fillText("Fake photo · " + new Date().toLocaleString(), 60, 840);
+  const caption = $("text").value.trim();
+  $("text").value = "";
+  canvas.toBlob((blob) => api("POST", `/api/contacts/${g.waId}/media?kind=image&caption=${encodeURIComponent(caption)}`, blob, "image/jpeg").catch(fail), "image/jpeg", 0.85);
+};
+
+function ask(id, onOk) {
+  const d = $(id);
+  d.onclose = () => { if (d.returnValue === "ok") onOk().catch(fail); d.returnValue = ""; };
+  d.showModal();
+}
+$("b-add").onclick = () => ask("d-add", async () => {
+  const out = await api("POST", "/api/contacts", { name: $("add-name").value, waId: $("add-number").value });
+  current = out.contact; $("add-name").value = ""; $("add-number").value = "";
+});
+$("b-many").onclick = () => { $("many-prefix").value = $("many-prefix").value || state.config.numberPrefix; ask("d-many", async () => {
+  const names = $("many-names").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  await api("POST", "/api/contacts", names.length ? { names, prefix: $("many-prefix").value } : { count: Number($("many-count").value), prefix: $("many-prefix").value });
+  $("many-names").value = "";
+}); };
+$("b-all").onclick = () => ask("d-all", () => api("POST", "/api/broadcast", { text: $("all-text").value }));
+$("b-reset").onclick = () => ask("d-reset", () => api("POST", "/api/reset"));
+
+// A chat link of the app under test arrives as /#text=<text>.
+const filled = /^#text=(.*)$/.exec(location.hash);
+if (filled) { $("text").value = decodeURIComponent(filled[1]); history.replaceState(null, "", "/"); }
+
+document.addEventListener("visibilitychange", () => { if (state) render(); });
+new EventSource("/api/events").onmessage = () => load().catch(fail);
+</script>
+</body>
+</html>

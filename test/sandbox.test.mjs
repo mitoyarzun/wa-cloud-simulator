@@ -1,0 +1,277 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { NAME_SETS, createSandbox } from "../src/sandbox.mjs";
+
+/** A sandbox on a free port, with a fake app that records each webhook. */
+async function start(options = {}) {
+  const hooks = [];
+  let clock = 1_800_000_000_000;
+  const sandbox = createSandbox({
+    appSecret: "secret",
+    webhookUrl: "http://app.test/webhook",
+    now: () => clock,
+    fetch: async (url, init) => {
+      hooks.push({ url, signature: init.headers["x-hub-signature-256"], raw: init.body, json: JSON.parse(init.body) });
+      return new Response("ok");
+    },
+    ...options,
+  });
+  await new Promise((resolve) => sandbox.server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${sandbox.server.address().port}`;
+  const graph = (path, body, token = "Bearer t") =>
+    fetch(`${base}/v25.0/${path}`, { method: body ? "POST" : "GET", headers: { authorization: token, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+  return { sandbox, hooks, base, graph, settle, advance: (ms) => (clock += ms), stop: () => new Promise((resolve) => sandbox.server.close(resolve)) };
+}
+
+const PHONE = "100000000000001";
+const value = (hook) => hook.json.entry[0].changes[0].value;
+
+test("a text of a contact arrives as a signed webhook", async () => {
+  const t = await start();
+  const contact = t.sandbox.addContact({ name: "Alice", waId: "14155550101" });
+  await t.sandbox.contactSends(contact.waId, { type: "text", text: "hi" });
+  const hook = t.hooks[0];
+  assert.equal(hook.url, "http://app.test/webhook");
+  assert.equal(hook.signature, `sha256=${createHmac("sha256", "secret").update(hook.raw).digest("hex")}`);
+  assert.equal(hook.json.object, "whatsapp_business_account");
+  assert.deepEqual(value(hook).metadata, { display_phone_number: "15550001000", phone_number_id: PHONE });
+  assert.deepEqual(value(hook).contacts, [{ profile: { name: "Alice" }, wa_id: "14155550101" }]);
+  assert.equal(value(hook).messages[0].from, "14155550101");
+  assert.deepEqual(value(hook).messages[0].text, { body: "hi" });
+  await t.stop();
+});
+
+test("the business answers inside the window, and the statuses follow", async () => {
+  const t = await start();
+  t.sandbox.addContact({ waId: "14155550101" });
+  await t.sandbox.contactSends("14155550101", { type: "text", text: "hi" });
+  const res = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "text", text: { body: "Listo" } });
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.contacts[0].wa_id, "14155550101");
+  assert.match(json.messages[0].id, /^wamid\./);
+  await t.settle();
+  const statuses = t.hooks.slice(1).map((h) => value(h).statuses[0]);
+  assert.deepEqual(statuses.map((s) => s.status), ["sent", "delivered"]);
+  assert.equal(statuses[0].id, json.messages[0].id);
+  const contact = t.sandbox.snapshot().contacts[0];
+  assert.equal(contact.counts.text, 1);
+  assert.equal(contact.unread, 1);
+  await t.stop();
+});
+
+test("a plain message outside the window fails with 131047, and a template passes", async () => {
+  const t = await start();
+  t.sandbox.addContact({ waId: "14155550101" });
+  await t.sandbox.contactSends("14155550101", { type: "text", text: "hi" });
+  t.advance(25 * 3600_000);
+  const text = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "text", text: { body: "tarde" } });
+  assert.equal(text.status, 200);
+  await t.settle();
+  const failed = value(t.hooks.at(-1)).statuses[0];
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.errors[0].code, 131047);
+  const template = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "template", template: { name: "notice", language: { code: "es" }, components: [{ type: "body", parameters: [{ type: "text", text: "Boda" }] }] } });
+  assert.equal(template.status, 200);
+  await t.settle();
+  assert.equal(value(t.hooks.at(-1)).statuses[0].status, "delivered");
+  const contact = t.sandbox.snapshot().contacts[0];
+  assert.deepEqual([contact.counts.failed, contact.counts.template, contact.counts.text], [1, 1, 0]);
+  await t.stop();
+});
+
+test("a tap on a reply button arrives as an interactive message with its context", async () => {
+  const t = await start();
+  t.sandbox.addContact({ waId: "14155550101" });
+  await t.sandbox.contactSends("14155550101", { type: "text", text: "hi" });
+  const res = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", recipient_type: "individual", to: "14155550101", type: "interactive", interactive: { type: "button", body: { text: "Are you coming?" }, action: { buttons: [{ type: "reply", reply: { id: "yes", title: "Going" } }, { type: "reply", reply: { id: "no", title: "Not going" } }] } } });
+  const sent = (await res.json()).messages[0].id;
+  await t.settle();
+  await t.sandbox.contactSends("14155550101", { type: "button", id: "yes", title: "Going", contextId: sent });
+  const message = value(t.hooks.at(-1)).messages[0];
+  assert.equal(message.type, "interactive");
+  assert.deepEqual(message.interactive, { type: "button_reply", button_reply: { id: "yes", title: "Going" } });
+  assert.equal(message.context.id, sent);
+  await t.stop();
+});
+
+test("the send request is checked: token, line, buttons", async () => {
+  const t = await start();
+  t.sandbox.addContact({ waId: "14155550101" });
+  const body = { messaging_product: "whatsapp", to: "14155550101", type: "text", text: { body: "x" } };
+  assert.equal((await t.graph(`${PHONE}/messages`, body, "")).status, 401);
+  assert.equal((await t.graph("999/messages", body)).status, 400);
+  const four = [1, 2, 3, 4].map((n) => ({ type: "reply", reply: { id: `b${n}`, title: `B${n}` } }));
+  const res = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "interactive", interactive: { type: "button", body: { text: "x" }, action: { buttons: four } } });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error.code, 100);
+  await t.stop();
+});
+
+test("a picture of a contact downloads in two steps", async () => {
+  const t = await start();
+  t.sandbox.addContact({ waId: "14155550101" });
+  const upload = await fetch(`${t.base}/api/contacts/14155550101/media?caption=foto`, { method: "POST", headers: { "content-type": "image/jpeg" }, body: Buffer.from("fake-jpeg") });
+  assert.equal(upload.status, 200);
+  const image = value(t.hooks[0]).messages[0];
+  assert.equal(image.type, "image");
+  assert.equal(image.image.caption, "foto");
+  const info = await (await t.graph(image.image.id)).json();
+  assert.equal(info.mime_type, "image/jpeg");
+  assert.equal(info.file_size, 9);
+  const bytes = await (await fetch(info.url, { headers: { authorization: "Bearer t" } })).text();
+  assert.equal(bytes, "fake-jpeg");
+  await t.stop();
+});
+
+test("mark as read with the typing indicator, and many contacts at one time", async () => {
+  const t = await start();
+  const made = await (await fetch(`${t.base}/api/contacts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ names: ["Alice", "Ben", "Chloe"], prefix: "549" }) })).json();
+  assert.equal(made.contacts.length, 3);
+  assert.ok(made.contacts.every((id) => id.startsWith("549")));
+  const sent = await (await fetch(`${t.base}/api/broadcast`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "PARTY10" }) })).json();
+  assert.equal(sent.sent, 3);
+  assert.equal(t.hooks.length, 3);
+  const id = value(t.hooks[0]).messages[0].id;
+  const res = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", status: "read", message_id: id, typing_indicator: { type: "text" } });
+  assert.deepEqual(await res.json(), { success: true });
+  assert.equal(t.sandbox.snapshot().contacts.filter((g) => g.typing).length, 1);
+  await t.stop();
+});
+
+test("a chat link opens the interface with the text", async () => {
+  const t = await start();
+  const res = await fetch(`${t.base}/15550001000?text=${encodeURIComponent("subir RYM10")}`, { redirect: "manual" });
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get("location"), "/#text=subir%20RYM10");
+  await t.stop();
+});
+
+test("many contacts with a name and a number each, and no contact when one number is wrong", async () => {
+  const t = await start();
+  const post = (body) => fetch(`${t.base}/api/contacts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const made = await (await post({ contacts: [{ name: "Alice Carter", waId: "14155550101" }, { name: "Ben Stone" }, { waId: "14155550102" }], prefix: "549" })).json();
+  assert.equal(made.contacts.length, 3);
+  assert.equal(made.contacts[0], "14155550101");
+  assert.ok(made.contacts[1].startsWith("549"));
+  const names = t.sandbox.snapshot().contacts.map((g) => g.name);
+  assert.deepEqual(names.slice(0, 2), ["Alice Carter", "Ben Stone"]);
+  const refused = await post({ contacts: [{ name: "Eva", waId: "14155550103" }, { name: "Alice again", waId: "14155550101" }] });
+  assert.equal(refused.status, 400);
+  assert.equal(t.sandbox.snapshot().contacts.length, 3);
+  await t.stop();
+});
+
+test("the window interface and the plain interface", async () => {
+  const t = await start();
+  const desk = await (await fetch(`${t.base}/`)).text();
+  const plain = await (await fetch(`${t.base}/plain`)).text();
+  assert.match(desk, /id="desk"/);
+  assert.match(plain, /id="contacts"/);
+  await t.stop();
+});
+
+test("a burst of contacts sends a limited number of webhooks at one time", async () => {
+  let now = 0;
+  let most = 0;
+  const t = await start({
+    concurrency: 2,
+    fetch: async () => {
+      now += 1;
+      most = Math.max(most, now);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      now -= 1;
+      return new Response("ok");
+    },
+  });
+  const post = (path, body) => fetch(`${t.base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  await post("/api/contacts", { count: 9 });
+  assert.equal((await (await post("/api/broadcast", { text: "hi" })).json()).sent, 9);
+  assert.equal(most, 2);
+  most = 0;
+  assert.deepEqual(await (await post("/api/config", { concurrency: 0 })).json(), { concurrency: 0, autosave: false });
+  await post("/api/broadcast", { text: "hi" });
+  assert.equal(most, 9);
+  await t.stop();
+});
+
+test("the control API refuses a page of a different site and a foreign host name", async () => {
+  const t = await start();
+  const post = (headers) => fetch(`${t.base}/api/contacts`, { method: "POST", headers, body: JSON.stringify({ count: 1 }) });
+  assert.equal((await post({ origin: "https://example.com", "content-type": "text/plain" })).status, 403);
+  assert.equal((await post({ origin: t.base })).status, 200);
+  assert.equal((await post({})).status, 200);
+  const rebound = await new Promise((resolve) => {
+    import("node:http").then(({ request }) => request(`${t.base}/api/state`, { headers: { host: "evil.example" } }, (res) => { res.resume(); resolve(res.statusCode); }).end());
+  });
+  assert.equal(rebound, 403);
+  assert.equal(t.sandbox.snapshot().contacts.length, 2);
+  await t.stop();
+});
+
+test("autosave keeps the chats, the media, the prices and the clock between two runs, and off deletes them", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wacs-"));
+  const dataFile = join(dir, "state.json");
+  const options = { dataFile, fetch: async () => new Response("ok") };
+  const first = createSandbox(options);
+  first.addContact({ name: "Alice", waId: "14155550101" });
+  const file = first.addMedia(Buffer.from("fake-jpeg"), "image/jpeg");
+  await first.contactSends("14155550101", { type: "image", mediaId: file.id });
+  first.setPrices({ rows: [{ prefix: "", service: 0.02 }] });
+  first.advanceClock(3600_000);
+  first.flush();
+
+  const second = createSandbox(options);
+  const snap = second.snapshot();
+  assert.equal(snap.config.autosave, true);
+  assert.deepEqual(snap.contacts.map((c) => [c.name, c.messages.length]), [["Alice", 1]]);
+  assert.equal(snap.prices.rows[0].service, 0.02);
+  assert.equal(snap.clockOffset, 3600_000);
+  await new Promise((resolve) => second.server.listen(0, "127.0.0.1", resolve));
+  const picture = await fetch(`http://127.0.0.1:${second.server.address().port}/media/${file.id}`);
+  assert.equal(await picture.text(), "fake-jpeg");
+  await new Promise((resolve) => second.server.close(resolve));
+
+  second.setAutosave(false);
+  assert.deepEqual(JSON.parse(readFileSync(dataFile, "utf8")), { autosave: false });
+  assert.equal(existsSync(`${dataFile}.media`), false);
+  const third = createSandbox(options);
+  assert.equal(third.snapshot().config.autosave, false);
+  assert.equal(third.snapshot().contacts.length, 0);
+  third.addContact({ name: "Ben" });
+  third.flush();
+  assert.deepEqual(JSON.parse(readFileSync(dataFile, "utf8")), { autosave: false });
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a random contact gets a name of the selected set", async () => {
+  const full = (key) => (name) => {
+    const [first, last] = name.split(" ");
+    return NAME_SETS[key].first.includes(first) && NAME_SETS[key].last.includes(last);
+  };
+  const t = await start();
+  const post = (body) => fetch(`${t.base}/api/config`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.equal(t.sandbox.snapshot().config.names, "en");
+  assert.ok(Array.from({ length: 20 }, () => t.sandbox.addContact().name).every(full("en")));
+  assert.equal((await post({ names: "es" })).status, 200);
+  assert.ok(Array.from({ length: 20 }, () => t.sandbox.addContact().name).every(full("es")));
+  assert.equal((await post({ names: "xx" })).status, 400);
+  assert.equal(t.sandbox.snapshot().config.names, "es");
+  await t.stop();
+  assert.throws(() => createSandbox({ names: "xx" }), /Unknown name set/);
+  assert.equal(createSandbox({ names: "ES" }).snapshot().config.names, "es");
+});
+
+test("a random number of country code 1 is in the 555-01XX range, and a different start gets 8 more digits", async () => {
+  const t = await start();
+  for (let i = 0; i < 50; i++) assert.match(t.sandbox.addContact().waId, /^1[2-9]\d{2}55501\d{2}$/);
+  assert.match(t.sandbox.addContact({ prefix: "1415" }).waId, /^141555501\d{2}$/);
+  assert.match(t.sandbox.addContact({ prefix: "141577" }).waId, /^141577\d{5}$/);
+  assert.match(t.sandbox.addContact({ prefix: "569" }).waId, /^569\d{8}$/);
+  await t.stop();
+});

@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+// Makes the pictures and the video of README.md in docs/media.
+// It is not part of the package, and it is the only file that needs Playwright and ffmpeg.
+//
+// CAUTION: this script resets the sandbox that it uses. Start a separate sandbox for it:
+//
+//   PORT=8893 WA_API_BASE="http://localhost:8891" node examples/demo-bot.mjs
+//   node bin/wa-cloud-simulator.mjs --port 8891 --webhook-url "http://localhost:8893/webhook" \
+//     --app-secret "demo-secret" --no-autosave
+//   PLAYWRIGHT="/path/to/node_modules/playwright/index.mjs" node scripts/capture-media.mjs "http://localhost:8891"
+//
+// CHROMIUM sets the browser program when the browser of that Playwright is not installed.
+
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const BASE = process.argv[2];
+if (!BASE) {
+  console.error("Give the address of a sandbox that this script can reset. See the top of this file.");
+  process.exit(1);
+}
+const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "docs", "media");
+const only = process.argv[3] ?? "all";
+const { chromium } = await import(process.env.PLAYWRIGHT ?? "playwright");
+
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const api = (path, body) => fetch(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+const PEOPLE = ["Alice Carter, 14155550101", "Ben Stone, 12125550102", "Chloe Reed, 12065550103", "Daniel Evans, 13125550104"];
+
+mkdirSync(OUT, { recursive: true });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
+
+/** The actions of one contact in its chat window. */
+function chat(page, name, typeDelay = 0) {
+  const win = page.locator(`article.win[aria-label="Chat of ${name}"]`);
+  return {
+    win,
+    async say(text) {
+      await win.locator("textarea").click();
+      await win.locator("textarea").pressSequentially(text, { delay: typeDelay });
+      await win.getByRole("button", { name: "Send", exact: true }).click();
+    },
+    async tap(title) {
+      await win.locator(".msgs").getByRole("button", { name: title, exact: true }).last().click();
+    },
+    async photo() {
+      await win.getByRole("button", { name: "Attach" }).click();
+      await page.getByRole("button", { name: "Fake photo", exact: true }).click();
+    },
+    /** Waits for a message of the business with this text. */
+    heard: (text) => win.locator(".msgs").getByText(text).last().waitFor(),
+  };
+}
+
+async function addPeople(page, people, typeDelay = 0) {
+  await page.locator("#b-add").click();
+  await page.locator("#add-list").pressSequentially(people.join("\n"), { delay: typeDelay });
+  await page.locator("#d-add").getByRole("button", { name: "Add", exact: true }).click();
+  await page.locator("article.win").nth(people.length - 1).waitFor();
+}
+
+// ---- Pictures ----
+
+if (only !== "video") {
+  await api("/api/reset");
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: "light" });
+  const page = await context.newPage();
+  await page.goto(BASE);
+  await addPeople(page, PEOPLE);
+  const [alice, ben, chloe, daniel] = ["Alice Carter", "Ben Stone", "Chloe Reed", "Daniel Evans"].map((name) => chat(page, name));
+
+  await alice.say("Hi, do you have a table for tonight?");
+  await alice.heard("Welcome to Harbor Kitchen");
+  await alice.tap("Book a table");
+  await alice.heard("For how many people?");
+  await alice.tap("4 people");
+  await alice.heard("Your booking code");
+  await ben.say("hello");
+  await ben.heard("Welcome to Harbor Kitchen");
+  await ben.tap("Opening hours");
+  await ben.heard("open from Tuesday");
+  await chloe.photo();
+  await chloe.heard("Thank you for the picture");
+  await daniel.say("Good morning");
+  await daniel.heard("Welcome to Harbor Kitchen");
+  await daniel.tap("See the menu");
+  await daniel.heard("menu of this week");
+  await sleep(600);
+
+  const shot = async (name, width, height) => {
+    await page.setViewportSize({ width, height });
+    await sleep(500);
+    await page.screenshot({ path: join(OUT, `${name}.png`) });
+  };
+  await page.locator("#b-tile").click();
+  await shot("desk", 1440, 580);
+
+  await page.locator("#b-log").click();
+  await shot("webhooks", 1760, 580);
+  await page.locator("#b-log").click();
+
+  await page.locator("#b-list").click();
+  await page.locator("#side .srow").first().click();
+  await shot("list", 1440, 860);
+
+  await page.locator("#b-tile").click();
+  await api("/api/faults", { duplicate: 0.25, retry: true });
+  await page.locator(".flag").first().waitFor();
+  await sleep(500);
+  await page.locator("#b-tools").click();
+  await shot("tools", 1440, 760);
+  await page.locator("#tools-x").click();
+  await api("/api/faults", { duplicate: 0, retry: false });
+
+  await page.locator("#t-dark").click();
+  await shot("dark", 1440, 580);
+  await context.close();
+}
+
+// ---- Video ----
+
+if (only !== "pictures") {
+  await api("/api/reset");
+  const size = { width: 1280, height: 720 };
+  const tmp = join(OUT, "tmp");
+  rmSync(tmp, { recursive: true, force: true });
+  const context = await browser.newContext({ viewport: size, colorScheme: "light", recordVideo: { dir: tmp, size } });
+  const page = await context.newPage();
+  // A drawn pointer: the video of the browser has no pointer.
+  await page.addInitScript(() => {
+    addEventListener("DOMContentLoaded", () => {
+      const dot = document.createElement("div");
+      dot.style.cssText = "position:fixed;z-index:2147483647;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:rgba(20,20,20,.35);border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.4);pointer-events:none;left:-40px;top:0;transition:left .25s ease-out,top .25s ease-out";
+      document.documentElement.append(dot);
+      addEventListener("mousemove", (event) => { dot.style.left = `${event.clientX}px`; dot.style.top = `${event.clientY}px`; }, true);
+    });
+  });
+  const started = Date.now();
+  await page.goto(BASE);
+  await page.locator("#b-add2").waitFor();
+  /** The time in the video when the page is ready. ffmpeg cuts the part before it. */
+  const lead = (Date.now() - started) / 1000;
+  const click = async (locator) => { await locator.hover(); await sleep(350); await locator.click(); };
+  await sleep(900);
+
+  await click(page.locator("#b-add2"));
+  await page.locator("#add-list").pressSequentially(PEOPLE.slice(0, 3).join("\n"), { delay: 14 });
+  await sleep(500);
+  await click(page.locator("#d-add").getByRole("button", { name: "Add", exact: true }));
+  await page.locator("article.win").nth(2).waitFor();
+  await sleep(900);
+
+  const [alice, ben, chloe] = ["Alice Carter", "Ben Stone", "Chloe Reed"].map((name) => chat(page, name, 45));
+  await alice.win.locator("textarea").hover();
+  await alice.say("Hi, do you have a table for tonight?");
+  await alice.heard("Welcome to Harbor Kitchen");
+  await sleep(900);
+  await click(alice.win.locator(".msgs").getByRole("button", { name: "Book a table", exact: true }).last());
+  await alice.heard("For how many people?");
+  await sleep(800);
+  await click(alice.win.locator(".msgs").getByRole("button", { name: "4 people", exact: true }).last());
+  await alice.heard("Your booking code");
+  await sleep(1300);
+
+  await click(ben.win.getByRole("button", { name: "Attach" }));
+  await click(page.getByRole("button", { name: "Fake photo", exact: true }));
+  await ben.heard("Thank you for the picture");
+  await sleep(1200);
+
+  await chloe.win.locator("textarea").hover();
+  await chloe.say("What time do you open?");
+  await chloe.heard("Welcome to Harbor Kitchen");
+  await sleep(600);
+  await click(chloe.win.locator(".msgs").getByRole("button", { name: "Opening hours", exact: true }).last());
+  await chloe.heard("open from Tuesday");
+  await sleep(1200);
+
+  await click(page.locator("#b-log"));
+  await sleep(2000);
+  await click(page.locator("#b-log"));
+  await click(page.locator("#b-list"));
+  await sleep(500);
+  await click(page.locator("#side .srow").first());
+  await sleep(1800);
+  await click(page.locator("#b-tile"));
+  await sleep(600);
+  await click(page.locator("#t-dark"));
+  await sleep(2200);
+  await context.close();
+
+  const webm = join(tmp, readdirSync(tmp).find((file) => file.endsWith(".webm")));
+  const cut = ["-y", "-loglevel", "error", "-ss", lead.toFixed(2), "-i", webm];
+  execFileSync("ffmpeg", [...cut, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24", "-movflags", "+faststart", join(OUT, "demo.mp4")]);
+  // GitHub plays a GIF in a README of a repository. It does not play a video file of the repository there.
+  execFileSync("ffmpeg", [...cut, "-vf", "fps=8,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle", join(OUT, "demo.gif")]);
+  rmSync(tmp, { recursive: true, force: true });
+}
+
+await browser.close();
+await api("/api/reset");
