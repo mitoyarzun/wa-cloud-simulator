@@ -1,15 +1,21 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createSandbox } from "../src/sandbox.mjs";
 import { formatReport } from "../src/session.mjs";
 
 const HELP = `wa-cloud-simulator: a local stand-in for the WhatsApp Cloud API, with fake contacts.
 
 Usage: wa-cloud-simulator [options]
+       wa-cloud-simulator demo [options]
        wa-cloud-simulator replay <session file> [options]
 
+  demo                    Start the sandbox with the example bot and two contacts: a first look
+                          with no app of yours. It does not read or write the autosave file.
   replay <file>           Run a recorded session against your app, print each difference,
                           and end with code 1 when a message of the business is different.
 
@@ -49,9 +55,26 @@ function fromFile() {
     return false;
   }
 }
+
+/** demo: the example bot as a second process on a free port. It gets the webhooks of this sandbox. */
+let demo = null;
+if (args[0] === "demo") {
+  const botPort = await new Promise((resolve) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const free = probe.address().port;
+      probe.close(() => resolve(free));
+    });
+  });
+  const bot = join(dirname(fileURLToPath(import.meta.url)), "..", "examples", "demo-bot.mjs");
+  const env = { ...process.env, PORT: String(botPort), WA_APP_SECRET: "demo-secret", WA_API_BASE: `http://localhost:${port}`, WA_PHONE_NUMBER_ID: option("--phone-number-id", "WACS_PHONE_NUMBER_ID") ?? "100000000000001" };
+  const child = spawn(process.execPath, [bot], { env, stdio: ["ignore", "ignore", "inherit"] });
+  process.on("exit", () => child.kill());
+  demo = { webhookUrl: `http://localhost:${botPort}/webhook`, appSecret: "demo-secret", bot };
+}
+
 const sandbox = createSandbox({
-  webhookUrl: option("--webhook-url", "WACS_WEBHOOK_URL"),
-  appSecret: option("--app-secret", "WACS_APP_SECRET"),
+  webhookUrl: demo?.webhookUrl ?? option("--webhook-url", "WACS_WEBHOOK_URL"),
+  appSecret: demo?.appSecret ?? option("--app-secret", "WACS_APP_SECRET"),
   phoneNumberId: option("--phone-number-id", "WACS_PHONE_NUMBER_ID"),
   displayNumber: option("--display-number", "WACS_DISPLAY_NUMBER"),
   windowHours: option("--window-hours", "WACS_WINDOW_HOURS"),
@@ -60,7 +83,7 @@ const sandbox = createSandbox({
   names: option("--names", "WACS_NAMES"),
   dataFile: option("--data", "WACS_DATA") ?? join(homedir(), ".wa-cloud-simulator", `port-${port}.json`),
   // The checkbox of the page decides, and the file keeps that choice. A new --data file saves from the start.
-  autosave: args.includes("--no-autosave") || args[0] === "replay" ? false : args.includes("--autosave") ? true : option("--data", "WACS_DATA") !== undefined ? undefined : fromFile(),
+  autosave: args.includes("--no-autosave") || args[0] === "replay" || demo ? false : args.includes("--autosave") ? true : option("--data", "WACS_DATA") !== undefined ? undefined : fromFile(),
 });
 
 if (args[0] === "replay") {
@@ -75,6 +98,16 @@ if (args[0] === "replay") {
     process.exit(report.ok ? 0 : 1);
   });
 }
+
+else if (demo) sandbox.server.listen(port, "127.0.0.1", () => {
+  for (const name of ["Alice Carter", "Ben Stone"]) sandbox.addContact({ name });
+  process.stdout.write(
+    `wa-cloud-simulator demo: open http://localhost:${port}\n` +
+      `  Send "hi" as a contact. The example bot is a restaurant that takes a booking.\n` +
+      `  The code of the bot: ${demo.bot}\n` +
+      `  Ctrl+C stops the sandbox and the bot.\n`,
+  );
+});
 
 // The sandbox accepts each request with no check of the caller. Listen on this computer only.
 else sandbox.server.listen(port, "127.0.0.1", () => {

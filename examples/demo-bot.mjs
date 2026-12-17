@@ -2,6 +2,10 @@
 // A small bot for a first look at the sandbox: a restaurant that takes a booking.
 // It has no dependency. It checks the signature of each webhook and answers through the Graph API.
 //
+//   wa-cloud-simulator demo
+//
+// starts the sandbox and this bot together. To start the two by hand:
+//
 //   node examples/demo-bot.mjs
 //   node bin/wa-cloud-simulator.mjs --webhook-url "http://localhost:8787/webhook" --app-secret "demo-secret"
 //
@@ -90,4 +94,4 @@ createServer(async (req, res) => {
       }
     }
   }
-}).listen(PORT, "127.0.0.1", () => console.log(`demo bot: http://localhost:${PORT}/webhook -> ${GRAPH}`));
+}).listen(PORT, "127.0.0.1", () => console.error(`demo bot: http://localhost:${PORT}/webhook -> ${GRAPH}`));

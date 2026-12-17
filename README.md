@@ -12,24 +12,17 @@ WhatsApp. "WhatsApp" is a trademark of its owner. This text uses it only to name
 
 The same record with more detail: [docs/media/demo.mp4](docs/media/demo.mp4).
 
-## Try it in one minute
+## Try it now
 
-Node 20 or later. No dependency. The repository has a small bot, so you can see the sandbox before you connect yours.
-
-```sh
-git clone "https://github.com/mitoyarzun/wa-cloud-simulator.git"
-cd "wa-cloud-simulator"
-node examples/demo-bot.mjs
-```
-
-In a second terminal, in the same folder:
+Node 20 or later. No dependency, and no app of yours is necessary.
 
 ```sh
-node bin/wa-cloud-simulator.mjs --webhook-url "http://localhost:8787/webhook" --app-secret "demo-secret"
+npx "github:mitoyarzun/wa-cloud-simulator" demo
 ```
 
-Open `http://localhost:8790`, add a contact and send "hi". The bot is a restaurant that takes a booking.
-`examples/demo-bot.mjs` is one file: it checks the signature of each webhook and answers with text and buttons.
+Open `http://localhost:8790` and send "hi" as a contact. The command starts the sandbox, two contacts and an
+example bot: a restaurant that takes a booking. The bot is one file, `examples/demo-bot.mjs`. It checks the
+signature of each webhook and answers with text and buttons.
 
 ## Start with your bot
 
