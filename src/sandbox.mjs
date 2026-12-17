@@ -6,7 +6,7 @@
 // prove agreement with Meta.
 
 import { createServer } from "node:http";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,6 +79,9 @@ function digits(value) {
  * - numberPrefix: the start of a generated contact number. Default "1": country code 1. Such a number is
  *   <area code> 555 01XX, the range that the numbering plan keeps for numbers that are not real.
  * - names: the set of names for a random contact: "en" or "es". Default "en".
+ * - token: a secret for the control API and the page. No value: no check, which is correct when only you
+ *   can reach the port. With a value, a request to /api/ needs the header `authorization: Bearer <token>`,
+ *   and a browser opens `/?token=<token>` one time to get a cookie.
  * - retryDelays: the pauses in milliseconds before each new try of a failed webhook, when the retry fault is on. Default [0, 3000, 12000]. Meta tries again at once, then less and less often for 7 days.
  * - now, fetch, random: replaceable for tests.
  */
@@ -94,6 +97,7 @@ export function createSandbox(options = {}) {
     dataFile: options.dataFile ?? null,
     numberPrefix: digits(options.numberPrefix ?? "1"),
     names: nameSet(options.names),
+    token: String(options.token ?? ""),
     retryDelays: Array.isArray(options.retryDelays) ? options.retryDelays.map(Number) : [0, 3000, 12000],
     realNow: options.now ?? (() => Date.now()),
     random: options.random ?? Math.random,
@@ -926,7 +930,7 @@ export function createSandbox(options = {}) {
       return { ...g, messages, cost, windowOpen: windowOpen(g) };
     });
     return {
-      config: { webhookUrl: cfg.webhookUrl, phoneNumberId: cfg.phoneNumberId, displayNumber: cfg.displayNumber, windowHours: cfg.windowHours, concurrency: cfg.concurrency, numberPrefix: cfg.numberPrefix, names: cfg.names, nameSets: Object.keys(NAME_SETS), signed: cfg.appSecret !== "", autosave: saving, dataFile: cfg.dataFile, graphVersion: GRAPH_VERSION, checked: CHECKED },
+      config: { webhookUrl: cfg.webhookUrl, phoneNumberId: cfg.phoneNumberId, displayNumber: cfg.displayNumber, windowHours: cfg.windowHours, concurrency: cfg.concurrency, numberPrefix: cfg.numberPrefix, names: cfg.names, token: cfg.token !== "", nameSets: Object.keys(NAME_SETS), signed: cfg.appSecret !== "", autosave: saving, dataFile: cfg.dataFile, graphVersion: GRAPH_VERSION, checked: CHECKED },
       versions: [...versions].sort(),
       now: cfg.now(),
       clockOffset,
@@ -973,6 +977,21 @@ export function createSandbox(options = {}) {
     return JSON.parse(raw.toString("utf8"));
   }
 
+  /** True when `given` is the token. The compare takes the same time for each wrong value. */
+  function isToken(given) {
+    const a = createHash("sha256").update(String(given ?? "")).digest();
+    const b = createHash("sha256").update(cfg.token).digest();
+    return timingSafeEqual(a, b);
+  }
+  /** True when the request has the token, as a header or as the cookie of the page. No token set: each request passes. */
+  function allowed(req) {
+    if (!cfg.token) return true;
+    const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
+    if (bearer && isToken(bearer[1])) return true;
+    const cookie = /(?:^|;\s*)wacs_token=([^;]+)/.exec(req.headers.cookie ?? "");
+    return Boolean(cookie) && isToken(decodeURIComponent(cookie[1]));
+  }
+
   async function handle(req, res) {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -980,6 +999,21 @@ export function createSandbox(options = {}) {
 
     // The interface.
     if (method === "GET" && (path === "/" || path === "/plain")) {
+      if (cfg.token) {
+        // The address with the token gives the cookie, then goes to the address with no token, so that
+        // the token does not stay in the address bar and in the history.
+        if (url.searchParams.has("token")) {
+          if (!isToken(url.searchParams.get("token"))) return send(res, 401, { error: "The token is wrong." });
+          res.writeHead(302, { location: path, "set-cookie": `wacs_token=${encodeURIComponent(cfg.token)}; HttpOnly; SameSite=Strict; Path=/`, "cache-control": "no-store" });
+          res.end();
+          return;
+        }
+        if (!allowed(req)) {
+          res.writeHead(401, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+          res.end("This sandbox has a token. Open the address that the sandbox printed at its start: it ends with ?token=...\n");
+          return;
+        }
+      }
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(readFileSync(join(HERE, path === "/" ? "ui.html" : "plain.html")));
       return;
@@ -1052,6 +1086,7 @@ export function createSandbox(options = {}) {
       const origin = req.headers.origin;
       if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return send(res, 403, { error: "The control API answers only to localhost." });
       if (origin && origin !== `http://${host}`) return send(res, 403, { error: "The control API does not answer to a page of a different site." });
+      if (!allowed(req)) return send(res, 401, { error: "This sandbox has a token. Send it in the header: authorization: Bearer <token>." });
     }
     if (path === "/api/events" && method === "GET") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });

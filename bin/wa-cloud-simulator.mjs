@@ -5,6 +5,9 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CLIENT_COMMANDS, CLIENT_HELP, main as clientMain, parse, target } from "../src/cli.mjs";
+import { connect } from "../src/client.mjs";
+import { serve } from "../src/mcp.mjs";
 import { createSandbox } from "../src/sandbox.mjs";
 import { formatReport } from "../src/session.mjs";
 
@@ -28,17 +31,48 @@ Usage: wa-cloud-simulator [options]
   --concurrency <n>       Webhooks at one time. Default 4. 0: no limit. (WACS_CONCURRENCY)
   --number-prefix <n>     Start of a generated contact number. Default 1. (WACS_NUMBER_PREFIX)
   --names <set>           Names of the random contacts: en or es. Default en. (WACS_NAMES)
+  --token <text>          A secret for the control API and the page. Default: none, which is correct
+                          when only you can reach the port. Set it on a shared computer and
+                          with a forwarded port.                         (WACS_TOKEN)
   --data <file>           File of the autosave. Default: ~/.wa-cloud-simulator/port-<port>.json. (WACS_DATA)
   --autosave / --no-autosave  Save each change to that file, or do not. Default: as the checkbox
                           of the page was at the last run. The first run does not save.
   --timeout <ms>          replay: the longest wait for a message of the business. Default 10000.
   --help
+
 `;
 
 const args = process.argv.slice(2);
 if (args.includes("--help") || args.includes("-h")) {
-  process.stdout.write(HELP);
+  process.stdout.write(HELP + CLIENT_HELP);
   process.exit(0);
+}
+// A command for a sandbox that runs. It starts no sandbox.
+if (CLIENT_COMMANDS.includes(args[0])) {
+  await clientMain(args);
+  process.exit(process.exitCode ?? 0);
+}
+// A first word that is not a command is an error. Without this check, a wrong word starts a sandbox.
+if (args[0] !== undefined && !args[0].startsWith("-") && !["demo", "replay", "mcp"].includes(args[0])) {
+  process.stderr.write(`"${args[0]}" is not a command. See --help.\n`);
+  process.exit(2);
+}
+const VERSION = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8")).version;
+/** mcp: standard output has only protocol messages, so each other line goes to standard error. */
+const mcp = args[0] === "mcp";
+const say = (text) => (mcp ? process.stderr : process.stdout).write(text);
+if (mcp && !args.includes("--start")) {
+  await serve({ client: connect(target(parse(args.slice(1)).options)), version: VERSION });
+  process.exit(0);
+}
+if (mcp) {
+  // --start: use the sandbox that runs at the address. Start one in this process only when none answers.
+  const client = connect(target(parse(args.slice(1)).options));
+  const there = await client.state().then(() => true, (error) => /has a token/.test(error.message));
+  if (there) {
+    await serve({ client, version: VERSION });
+    process.exit(0);
+  }
 }
 function option(flag, env) {
   const i = args.indexOf(flag);
@@ -81,10 +115,14 @@ const sandbox = createSandbox({
   concurrency: option("--concurrency", "WACS_CONCURRENCY"),
   numberPrefix: option("--number-prefix", "WACS_NUMBER_PREFIX"),
   names: option("--names", "WACS_NAMES"),
+  token: option("--token", "WACS_TOKEN"),
   dataFile: option("--data", "WACS_DATA") ?? join(homedir(), ".wa-cloud-simulator", `port-${port}.json`),
   // The checkbox of the page decides, and the file keeps that choice. A new --data file saves from the start.
   autosave: args.includes("--no-autosave") || args[0] === "replay" || demo ? false : args.includes("--autosave") ? true : option("--data", "WACS_DATA") !== undefined ? undefined : fromFile(),
 });
+
+/** The address of the page. With a token, the address gives the cookie to the browser one time. */
+const pageUrl = () => `http://localhost:${port}${sandbox.config.token ? `/?token=${encodeURIComponent(sandbox.config.token)}` : ""}`;
 
 if (args[0] === "replay") {
   if (!args[1]) {
@@ -102,24 +140,27 @@ if (args[0] === "replay") {
 else if (demo) sandbox.server.listen(port, "127.0.0.1", () => {
   for (const name of ["Alice Carter", "Ben Stone"]) sandbox.addContact({ name });
   process.stdout.write(
-    `wa-cloud-simulator demo: open http://localhost:${port}\n` +
+    `wa-cloud-simulator demo: open ${pageUrl()}\n` +
       `  Send "hi" as a contact. The example bot is a restaurant that takes a booking.\n` +
       `  The code of the bot: ${demo.bot}\n` +
       `  Ctrl+C stops the sandbox and the bot.\n`,
   );
 });
 
-// The sandbox accepts each request with no check of the caller. Listen on this computer only.
+// Listen on this computer only. With no token, the sandbox accepts each request with no check of the caller.
 else sandbox.server.listen(port, "127.0.0.1", () => {
   const c = sandbox.config;
-  process.stdout.write(
-    `wa-cloud-simulator is at http://localhost:${port}\n` +
+  say(
+    `wa-cloud-simulator is at ${pageUrl()}\n` +
       `  Graph API base:   http://localhost:${port}\n` +
       `  Webhooks go to:   ${c.webhookUrl}\n` +
       `  Signature:        ${c.appSecret ? "on" : "OFF: set --app-secret to the app secret of your app"}\n` +
       `  Business line:    +${c.displayNumber} (phone number id ${c.phoneNumberId})\n` +
-      `  Autosave:         ${sandbox.snapshot().config.autosave ? `on, to ${c.dataFile}` : "off"}\n`,
+      `  Autosave:         ${sandbox.snapshot().config.autosave ? `on, to ${c.dataFile}` : "off"}\n` +
+      `  Token:            ${c.token ? "on: the control API and the page need it" : "off"}\n`,
   );
+  // mcp --start: the sandbox and the MCP server are one process. The end of the input stops the two.
+  if (mcp) serve({ client: connect({ url: `http://localhost:${port}`, token: c.token }), version: VERSION }).then(() => { sandbox.flush(); process.exit(0); });
 });
 // Write the last changes before the end.
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { sandbox.flush(); process.exit(0); });

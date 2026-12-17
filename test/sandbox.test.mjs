@@ -275,3 +275,32 @@ test("a random number of country code 1 is in the 555-01XX range, and a differen
   assert.match(t.sandbox.addContact({ prefix: "569" }).waId, /^569\d{8}$/);
   await t.stop();
 });
+
+test("a token protects the control API and the page, and the Graph API stays open for the app", async () => {
+  const t = await start({ token: "s3cret" });
+  const get = (path, headers = {}) => fetch(`${t.base}${path}`, { headers, redirect: "manual" });
+  assert.equal((await get("/api/state")).status, 401);
+  assert.equal((await get("/api/state", { authorization: "Bearer wrong" })).status, 401);
+  assert.equal((await get("/api/state", { authorization: "Bearer s3cret" })).status, 200);
+  assert.equal((await get("/")).status, 401);
+  assert.equal((await get("/?token=wrong")).status, 401);
+  const login = await get("/?token=s3cret");
+  assert.equal(login.status, 302);
+  assert.equal(login.headers.get("location"), "/");
+  const cookie = login.headers.get("set-cookie");
+  assert.match(cookie, /^wacs_token=s3cret; HttpOnly; SameSite=Strict/);
+  assert.equal((await get("/", { cookie: "wacs_token=s3cret" })).status, 200);
+  assert.equal((await get("/api/state", { cookie: "wacs_token=s3cret" })).status, 200);
+  assert.equal((await get("/api/state", { cookie: "other=1; wacs_token=nope" })).status, 401);
+  // The state says that a token is set, and does not give it.
+  assert.equal(t.sandbox.snapshot().config.token, true);
+  // The app under test does not know the token of the sandbox.
+  t.sandbox.addContact({ name: "Alice", waId: "14155550101" });
+  await t.sandbox.contactSends("14155550101", { type: "text", text: "hi" });
+  assert.equal((await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "text", text: { body: "ok" } })).status, 200);
+  await t.stop();
+  const open = await start();
+  assert.equal((await fetch(`${open.base}/api/state`)).status, 200);
+  assert.equal(open.sandbox.snapshot().config.token, false);
+  await open.stop();
+});

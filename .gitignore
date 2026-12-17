@@ -1,3 +1,4 @@
 node_modules
 .wa-cloud-simulator
 *.log
+.DS_Store

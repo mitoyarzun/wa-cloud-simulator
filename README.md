@@ -84,6 +84,8 @@ The page has light and dark colors.
 - **More contact actions.** A reaction, a quoted reply, a location, a voice note, a deleted message,
   a message of an unknown kind, a block of the business, and a number with no account.
 - **A test library** for `node:test` and other test runners.
+- **A command line and an MCP server**, so that a shell script or a coding agent can write to your bot as a
+  contact and read the answers.
 - **Chat links.** `http://localhost:8790/<number>?text=<text>` opens the page with the text filled in,
   in the form of a `wa.me` link.
 
@@ -158,6 +160,103 @@ the time is over, the error shows the full chat. A contact also has `sendMedia`,
 `replay(file)` and `deliveries`. With the option `handler`, the webhooks go to a function in the same
 process: `handler: (request) => app.fetch(request)`.
 
+## The command line
+
+The same command drives a sandbox that runs. Start the sandbox in one terminal, and use these in a second one:
+
+```sh
+npx wa-cloud-simulator add "Alice Carter"
+npx wa-cloud-simulator send alice "hi"
+npx wa-cloud-simulator tap alice "Book a table"
+npx wa-cloud-simulator expect alice "For how many people"
+npx wa-cloud-simulator chat alice
+```
+
+`send`, `tap` and `media` wait for the answer of your bot and print it:
+
+```
+business: Welcome to Harbor Kitchen. What do you want to do? [Book a table] [Opening hours] [See the menu]
+```
+
+`expect` ends with code 1 when no message of your bot has the text, so a shell script can be a test.
+A contact is a number, a name or a part of a name. `--json` prints each result as JSON.
+
+| Command | What it does |
+|---|---|
+| `status` | The settings, the clock, the faults and the contacts |
+| `contacts`, `add [name] [--number <n>]`, `remove <contact>` | The contacts |
+| `send <contact> <text>` | The contact writes a text |
+| `tap <contact> <button title>` | The contact taps a reply button |
+| `media <contact> [file] [--caption <text>]` | The contact sends a file. No file: a picture of one pixel |
+| `chat <contact> [--last <n>]` | Prints the chat |
+| `expect <contact> <text>` | Waits for a message of your bot with the text. `/text/` is a pattern |
+| `read <contact>`, `close-window <contact>` | The contact reads the chat. The 24-hour window closes |
+| `webhooks [--last <n>]` | The last webhooks and the answers of your bot |
+| `clock <+hours>`, `clock reset` | Moves the clock |
+| `faults [name=value ...]`, `faults off` | Shows or sets the faults |
+| `reset --yes` | Deletes all contacts and chats |
+
+`--url` or `WACS_URL` gives the address of the sandbox, default `http://localhost:8790`. `--wait <ms>` sets the
+longest wait for an answer, default 5000. `import { connect } from "wa-cloud-simulator/client"` gives the same
+functions to a script.
+
+## For coding agents
+
+A coding agent can check its own change of your bot: it writes as a contact, taps a button, and reads the answer.
+`wa-cloud-simulator mcp` is a server of the Model Context Protocol on standard input and output. It drives the
+sandbox that runs at `--url`.
+
+Claude Code:
+
+```sh
+claude mcp add wa-cloud-simulator -- npx wa-cloud-simulator mcp
+```
+
+Other clients, in their file of MCP servers:
+
+```json
+{ "mcpServers": { "wa-cloud-simulator": { "command": "npx", "args": ["wa-cloud-simulator", "mcp"] } } }
+```
+
+With `--start`, the command starts a sandbox in the same process when none runs at the address. The options
+of the sandbox follow: `npx wa-cloud-simulator mcp --start --webhook-url "http://localhost:8787/webhook" --app-secret "..."`.
+The page of that sandbox is at the same address as always, so you can watch the agent.
+
+| Tool | What it does |
+|---|---|
+| `status` | The webhook address, the Graph API base, the clock, the faults, the contacts |
+| `add_contact` | Adds a contact |
+| `send_message` | The contact writes a text. The result has the answer of your bot |
+| `tap_button` | The contact taps a reply button. The result has the answer |
+| `send_media` | The contact sends a file of this computer, or a picture of one pixel |
+| `get_chat` | The messages of one chat |
+| `wait_for_message` | Waits for a later message of your bot, such as a reminder |
+| `list_webhooks` | The last webhooks and the answers of your bot |
+| `mark_read`, `close_window` | The contact reads the chat. The 24-hour window closes |
+| `set_clock`, `set_faults` | Moves the clock. Sets the faults |
+| `reset_sandbox` | Deletes all contacts and chats |
+
+The server speaks the protocol revisions 2024-11-05 to 2025-11-25, which start with `initialize`, and the
+revision 2026-07-28, which has no first step. The authors wrote it from the specification, read on
+17 December 2026, and tested it with their own client only. It has no dependency.
+
+## A token
+
+The sandbox listens on `127.0.0.1` only, and by default it has no check of the caller. That is correct on your
+own computer. Set a token when a different person can reach the port: on a shared computer, with a forwarded
+port, in a dev container, or on a shared CI runner. Each program that can call the control API can make your
+bot get a signed webhook from each number.
+
+```sh
+npx wa-cloud-simulator --token "a long random text" --webhook-url "..." --app-secret "..."
+```
+
+- The control API then needs the header `authorization: Bearer <token>`.
+- The page needs the address that the sandbox prints at its start. It ends with `?token=...` and gives the
+  browser a cookie.
+- The command line and the MCP server read `--token` or `WACS_TOKEN`.
+- The Graph API side stays as it is: your bot sends its own access token, and the sandbox accepts each one.
+
 ## Record and replay
 
 1. Open Tools, then "Record and replay", and start the record.
@@ -218,7 +317,7 @@ the sandbox runs, and so does `POST /api/config` `{concurrency}`.
 - The coverage is partial. `docs/COVERAGE.md` lists each payload.
 - The authors wrote the payloads from the public documents. They did not compare them with captures
   from Meta. Test with a real number before a release.
-- The sandbox accepts each request with no check of the caller. It listens on `127.0.0.1` only. The control
+- With no token, the sandbox accepts each request with no check of the caller. It listens on `127.0.0.1` only. The control
   API refuses a request from a page of a different site and a request with a host name that is not `localhost`.
 - The fake voice note is a WAV file. A real voice note is `audio/ogg` with the opus codec.
 - Contacts have a phone number only. The sandbox does not send the business-scoped user id of the newer webhooks.

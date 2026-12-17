@@ -79,4 +79,5 @@ No row is compared with a capture from the real API. Test with a real number bef
 - **The business-scoped user id** (`user_id`, `from_user_id`, `recipient_user_id`). The fields exist in the Meta documents. The sandbox identifies a contact only by the number.
 - **No payload is compared with a capture from Meta.** Each shape comes from the documents, read on 15 December 2026.
 - **The interface has no automatic test.** These parts were not used by a click: the Clock tab, the Record and replay tab with a file, the action menu of a message, and the Autosave checkbox.
-- **Ideas, not built:** a "for coding agents" section in `README.md`, and an `llms.txt` if the project gets a documentation site.
+- **The MCP server was not used with a client of a different author.** The authors wrote it from the specification at `https://modelcontextprotocol.io/specification`, revisions 2025-11-25 and 2026-07-28, read on 17 December 2026. The tests use a client of this project.
+- **Ideas, not built:** an `llms.txt` if the project gets a documentation site.
