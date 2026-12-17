@@ -174,9 +174,9 @@ test("the lint warns, and the message still passes", async () => {
   const { wa, say } = await withBot({ quiet: true, version: "v19.0" });
   const alice = wa.contact("Alice");
   await alice.send("hi");
-  const res = await say(`+${alice.waId.slice(0, 2)} ${alice.waId.slice(2)}`, { type: "text", colour: "red", text: { body: "sin enlace", preview_url: true } });
+  const res = await say(`+${alice.waId.slice(0, 2)} ${alice.waId.slice(2)}`, { type: "text", color: "red", text: { body: "sin enlace", preview_url: true } });
   assert.equal(res.status, 200);
-  assert.deepEqual(alice.last.warnings.map((w) => w.field), ["colour", "to", "text.preview_url"]);
+  assert.deepEqual(alice.last.warnings.map((w) => w.field), ["color", "to", "text.preview_url"]);
   assert.equal(alice.last.version, "v19.0");
   assert.equal(wa.sandbox.snapshot().totals.warnings, 3);
   assert.deepEqual(wa.sandbox.snapshot().versions, ["v19.0"]);

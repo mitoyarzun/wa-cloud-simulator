@@ -56,9 +56,9 @@ No row is compared with a capture from the real API. Test with a real number bef
 | Fields `user_id`, `from_user_id`, `recipient_user_id` | No | Official |
 | Many messages or statuses in one request | No. One for each request | Official: Meta can send up to 1000 |
 
-## Behaviour
+## Behavior
 
-| Behaviour of the sandbox | Source |
+| Behavior of the sandbox | Source |
 |---|---|
 | A message outside the 24-hour window: answer 200, then a `failed` status with 131047 | Not in the documents. Common report |
 | A message to a contact that blocked the business: answer 200, then `failed` with 131026 | Not in the documents. Common report |
@@ -74,7 +74,7 @@ No row is compared with a capture from the real API. Test with a real number bef
 | The lint warns of a field that the documents do not name | Meta: error 100 for "unsupported or misspelled parameters". No page says when |
 | The lint warns of two buttons with the same id or title | Official: "must be unique". The error of Meta is not in the documents |
 
-## Not modelled, and not checked
+## Not modeled, and not checked
 
 - **The business-scoped user id** (`user_id`, `from_user_id`, `recipient_user_id`). The fields exist in the Meta documents. The sandbox identifies a contact only by the number.
 - **No payload is compared with a capture from Meta.** Each shape comes from the documents, read on 15 December 2026.

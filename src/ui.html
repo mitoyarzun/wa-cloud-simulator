@@ -235,8 +235,8 @@ body.big #desk.tile{grid-template-columns:repeat(var(--cols,3),1fr);grid-templat
   <button class="btn" id="b-big">Big screen</button>
   <button class="btn" id="b-log">Webhooks</button>
   <button class="btn" id="b-tools" title="Faults, the clock, autopilot, record and replay, prices">Tools</button>
-  <span class="seg" role="group" aria-label="Colours">
-    <button class="btn small" id="t-auto" title="Colours of the system">Auto</button>
+  <span class="seg" role="group" aria-label="Colors">
+    <button class="btn small" id="t-auto" title="Colors of the system">Auto</button>
     <button class="btn small" id="t-light">Light</button>
     <button class="btn small" id="t-dark">Dark</button>
   </span>
@@ -840,7 +840,7 @@ function updateWin(w, g, L) {
   w.chip.classList.toggle("open", !L.min);
 }
 
-// The delivery marks: one tick for sent, two for delivered, two in colour for read.
+// The delivery marks: one tick for sent, two for delivered, two in color for read.
 function ticks(count, read) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -1497,7 +1497,7 @@ if (filled) {
   }
 }
 
-// ---- Colours: of the system, light or dark. The chat background is a drawing made here, with the colour of the theme. ----
+// ---- Colors: of the system, light or dark. The chat background is a drawing made here, with the color of the theme. ----
 
 const DOODLES = '<path d="M30 38c-8-6-12-10-12-15a6 6 0 0 1 12-3a6 6 0 0 1 12 3c0 5-4 9-12 15z"/><path d="M100 16l3.5 8 8.5.8-6.5 5.7 2 8.5-7.5-4.6-7.5 4.6 2-8.5-6.5-5.7 8.5-.8z"/><ellipse cx="175" cy="28" rx="10" ry="13"/><path d="M175 41v4c-4 6 4 8 0 16"/><path d="M12 95c6-8 10 8 16 0s10 8 16 0"/><rect x="75" y="86" width="22" height="18" rx="2"/><path d="M75 92h22M86 86v18M86 86c-6-8-12 0 0 0c6-8 12 0 0 0"/><circle cx="148" cy="103" r="4"/><path d="M152 103V84l12-3v17"/><circle cx="160" cy="98" r="4"/><circle cx="212" cy="92" r="7"/><path d="M26 150l18 6-18 6zM26 148v26"/><path d="M95 157v16M87 165h16"/><path d="M162 150a12 12 0 1 0 6 18a10 10 0 0 1-6-18z"/><path d="M207 150h16l-3 14a5 5 0 0 1-10 0zM215 169v8m-5 0h10"/><path d="M24 218l8-8 8 8 8-8 8 8"/><path d="M106 222v-10h28v10zM106 216c5 4 9-4 14 0s9-4 14 0M120 212v-6"/><path d="M190 207v16M182 215h16M184.500 209.500l11 11M195.500 209.500l-11 11"/><circle cx="60" cy="62" r="1.600"/><circle cx="135" cy="58" r="1.600"/><circle cx="205" cy="125" r="1.600"/><circle cx="55" cy="128" r="1.600"/><circle cx="120" cy="135" r="1.600"/><circle cx="72" cy="195" r="1.600"/><circle cx="160" cy="195" r="1.600"/><circle cx="225" cy="60" r="1.600"/>';
 let theme = ["light", "dark"].includes(localStorage.getItem("wacs-theme")) ? localStorage.getItem("wacs-theme") : "auto";

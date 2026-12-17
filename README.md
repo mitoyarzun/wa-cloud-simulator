@@ -60,9 +60,9 @@ The Tools dialog causes the failures of production on purpose. It also has the c
 
 ![The Faults part of the Tools dialog, with two faults on](docs/media/tools.png)
 
-The page has light and dark colours.
+The page has light and dark colors.
 
-![The same desk in dark colours](docs/media/dark.png)
+![The same desk in dark colors](docs/media/dark.png)
 
 ## What it does
 
@@ -105,7 +105,7 @@ Each contact is a small chat window on a desk.
 - **Big screen.** Only the open windows, as a wall that fills the screen. Esc exits.
 - **Add contacts.** A count of random contacts, or a list with one contact on each line: a name, a number, or the two.
 - **Fake photos.** The attach button sends one or five generated pictures.
-- **Colours.** A selector: as the system, light or dark.
+- **Colors.** A selector: as the system, light or dark.
 - **Phone.** In the List view, the chat shows as a phone screen or fills the space.
 - **Chat background.** A drawing of this project. It is not the artwork of WhatsApp.
 
@@ -274,12 +274,12 @@ and ffmpeg, which are not dependencies of the package. The top of the script has
 Patches are welcome. Open an issue or a pull request at
 [github.com/mitoyarzun/wa-cloud-simulator](https://github.com/mitoyarzun/wa-cloud-simulator).
 
-- Run `npm test` before a pull request. Add a test for each change of behaviour.
+- Run `npm test` before a pull request. Add a test for each change of behavior.
 - Add no runtime dependency. The sandbox runs with Node only.
 - For a change of a payload, give the address of the Meta page that shows it, and update `docs/COVERAGE.md`.
 - A capture from the real API that does not agree with the sandbox is a very useful report. Remove the phone
   numbers and the tokens first.
 
-## Licence
+## License
 
 MIT.

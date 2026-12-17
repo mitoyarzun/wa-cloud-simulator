@@ -248,7 +248,7 @@ $("file").onchange = async () => {
   api("POST", `/api/contacts/${current}/media?caption=${encodeURIComponent(caption)}&filename=${encodeURIComponent(file.name)}`, file, file.type || "application/octet-stream").catch(fail);
   $("file").value = "";
 };
-// A generated picture: a colour field with the name of the contact and the time. No file is necessary.
+// A generated picture: a color field with the name of the contact and the time. No file is necessary.
 $("b-fake").onclick = () => {
   const g = state.contacts.find((x) => x.waId === current);
   if (!g) return;
