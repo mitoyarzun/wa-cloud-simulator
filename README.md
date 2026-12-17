@@ -17,7 +17,7 @@ The same record with more detail: [docs/media/demo.mp4](docs/media/demo.mp4).
 Node 20 or later. No dependency, and no app of yours is necessary.
 
 ```sh
-npx "github:mitoyarzun/wa-cloud-simulator" demo
+npx wa-cloud-simulator demo
 ```
 
 Open `http://localhost:8790` and send "hi" as a contact. The command starts the sandbox, two contacts and an
@@ -26,13 +26,12 @@ signature of each webhook and answers with text and buttons.
 
 ## Start with your bot
 
-No clone is necessary. The package is not on npm at this time, so `npx` gets it from GitHub:
-
 ```sh
-npx "github:mitoyarzun/wa-cloud-simulator" --webhook-url "http://localhost:8787/webhook" --app-secret "the app secret of your app"
+npx wa-cloud-simulator --webhook-url "http://localhost:8787/webhook" --app-secret "the app secret of your app"
 ```
 
-In a clone, `node bin/wa-cloud-simulator.mjs` with the same options does the same.
+After `npm install --save-dev wa-cloud-simulator`, the short command `wacs` does the same in a package script.
+In a clone of the repository, use `node bin/wa-cloud-simulator.mjs`.
 
 Open `http://localhost:8790`. In your bot, replace `https://graph.facebook.com` with
 `http://localhost:8790`. Keep the version and the path: `http://localhost:8790/v27.0/<phone number id>/messages`.
@@ -133,7 +132,7 @@ Meta tries again for 7 days and does not publish the pauses. The three tries of 
 ## Tests of your bot
 
 ```sh
-npm install --save-dev "github:mitoyarzun/wa-cloud-simulator"
+npm install --save-dev wa-cloud-simulator
 ```
 
 ```js
@@ -168,7 +167,7 @@ process: `handler: (request) => app.fetch(request)`.
 A replay does the same actions as the same contacts and compares each message of the business with the record:
 
 ```sh
-npx "github:mitoyarzun/wa-cloud-simulator" replay session.json --webhook-url "http://localhost:8787/webhook" --app-secret "secret"
+npx wa-cloud-simulator replay session.json --webhook-url "http://localhost:8787/webhook" --app-secret "secret"
 ```
 
 The command ends with code 1 when a message is different, missing or new. The page and `wa.replay(file)` do
