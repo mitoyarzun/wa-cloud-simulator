@@ -41,6 +41,9 @@ Usage: wa-cloud-simulator [options]
   --concurrency <n>       Webhooks at one time. Default 4. 0: no limit. (WACS_CONCURRENCY)
   --number-prefix <n>     Start of a generated contact number. Default 1. (WACS_NUMBER_PREFIX)
   --names <set>           Names of the random contacts: en or es. Default en. (WACS_NAMES)
+  --allow-host <names>    More host names that the sandbox answers to, with commas between them,
+                          for example the name of a tunnel. Default: localhost and
+                          host.docker.internal only.                     (WACS_ALLOW_HOST)
   --token <text>          A secret for the control API and the page. Default: none, which is correct
                           when only you can reach the port. Set it on a shared computer and
                           with a forwarded port. Prefer the variable: other users of the
@@ -142,6 +145,7 @@ const sandbox = createSandbox({
   numberPrefix: option("--number-prefix", "WACS_NUMBER_PREFIX"),
   names: option("--names", "WACS_NAMES"),
   token: option("--token", "WACS_TOKEN"),
+  allowHosts: (option("--allow-host", "WACS_ALLOW_HOST") ?? "").split(","),
   provider: option("--provider", "WACS_PROVIDER"),
   statusUrl: option("--status-url", "WACS_STATUS_URL"),
   signBase: option("--sign-base", "WACS_SIGN_BASE"),

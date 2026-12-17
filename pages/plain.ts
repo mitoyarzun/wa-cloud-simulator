@@ -10,6 +10,41 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   if (text !== undefined) node.textContent = text;
   return node;
 }
+
+/** The address of a media file, when the page can load it. A bot must not point the page at the control API: a request to the event stream never ends, and some of them stop the page. */
+function mediaAddress(raw: string): string | null {
+  try {
+    const u = new URL(raw, location.href);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.origin === location.origin && !/^\/media\/\d+$/.test(u.pathname)) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+/** The address of a link button, when it is http or https. A different kind, for example javascript:, can run code in this page. */
+function linkAddress(raw: string): string | null {
+  try {
+    const u = new URL(raw, location.href);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+/** A link button. With an address that is not permitted, it is text only. */
+function linkNode(label: string, raw: string): HTMLElement {
+  const address = linkAddress(raw);
+  if (!address) {
+    const node = el("span", "", `${label} [address refused: ${String(raw).slice(0, 60)}]`);
+    node.title = "The sandbox opens only http and https addresses.";
+    return node;
+  }
+  const a = el("a", "", label);
+  a.href = address;
+  a.target = "_blank";
+  a.rel = "noreferrer";
+  return a;
+}
 // The token of a sandbox that has one arrives as /#token=<token>. The page keeps it for this tab only,
 // and sends it as a header. A different port of this computer does not get it.
 const givenToken = /^#token=(.*)$/.exec(location.hash);
@@ -90,7 +125,9 @@ function bubble(g: ApiContact, m: ApiMessage) {
     const isImage = m.type === "image" || (m.media.mime || "").startsWith("image");
     if (isImage || isVideo) {
       const node = el(isVideo ? "video" : "img");
-      node.src = m.media.url;
+      const address = mediaAddress(m.media.url);
+      if (address) node.src = address;
+      else node.title = "The sandbox does not load this address.";
       if (isVideo) (node as HTMLVideoElement).controls = true;
       b.append(node);
     } else b.append(el("div", "tpl", `[${m.type}]`));
@@ -108,9 +145,7 @@ function bubble(g: ApiContact, m: ApiMessage) {
       row.append(node);
     }
     if (m.link) {
-      const a = el("a", "", m.link.label + " ↗");
-      a.href = m.link.url; a.target = "_blank"; a.rel = "noreferrer";
-      row.append(a);
+      row.append(linkNode(m.link.label + " ↗", m.link.url));
     }
     b.append(row);
   }

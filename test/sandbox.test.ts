@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "../src/root.js";
 import { NAME_SETS, createSandbox } from "../src/sandbox.js";
+import { SESSION_FORMAT } from "../src/session.js";
 import type { Json, SandboxOptions } from "../src/types.js";
 
 /** A webhook that the fake app got. */
@@ -319,4 +320,71 @@ test("the change log has a section for the version of the package, as its newest
   const sections = [...readFileSync(join(ROOT, "CHANGELOG.md"), "utf8").matchAll(/^## (\S+) \(\d{4}-\d{2}-\d{2}\)$/gm)];
   assert.ok(sections.length > 0, "CHANGELOG.md has no section of the form: ## 1.2.3 (2026-01-31)");
   assert.equal(sections[0][1], version, `Add a section for ${version} at the top of CHANGELOG.md.`);
+});
+
+/** A GET request with a Host header of our choice. `fetch` does not let a program set it. */
+async function getAs(base: string, path: string, host: string): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }> {
+  const { request } = await import("node:http");
+  return new Promise((resolve, reject) => {
+    request(`${base}${path}`, { headers: { host } }, (res) => {
+      let body = "";
+      res.on("data", (chunk) => { body += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+    }).on("error", reject).end();
+  });
+}
+
+test("the sandbox answers only to the names of this computer, and to the names that the user permits", async () => {
+  const t = await start({ allowHosts: ["Tunnel.Example"] });
+  const port = new URL(t.base).port;
+  // A hostile page can point its own name at 127.0.0.1. The page, the media and the provider API refuse that name.
+  for (const path of ["/", "/plain", "/media/1", "/v25.0/100000000000001/messages", "/api/state"]) {
+    const refused = await getAs(t.base, path, `evil.example:${port}`);
+    assert.equal(refused.status, 403, path);
+    assert.match(refused.body, /--allow-host/);
+  }
+  for (const host of [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`, `host.docker.internal:${port}`, `tunnel.example`, `TUNNEL.example:${port}`]) {
+    assert.equal((await getAs(t.base, "/", host)).status, 200, host);
+  }
+  // A permitted name does not open the control API: that one stays with localhost.
+  assert.equal((await getAs(t.base, "/api/state", "tunnel.example")).status, 403);
+  await t.stop();
+});
+
+test("the page refuses a frame, and a media file with a script does not run in the page", async () => {
+  const t = await start();
+  const page = await fetch(`${t.base}/`);
+  assert.equal(page.headers.get("x-frame-options"), "DENY");
+  assert.equal(page.headers.get("content-security-policy"), "frame-ancestors 'none'");
+  assert.equal((await fetch(`${t.base}/plain`)).headers.get("x-frame-options"), "DENY");
+
+  const headers = async (mime: string) => {
+    const file = t.sandbox.addMedia(Buffer.from("<script>alert(1)</script>"), mime);
+    const res = await fetch(`${t.base}/media/${file.id}`);
+    await res.arrayBuffer();
+    return [res.headers.get("x-content-type-options"), res.headers.get("content-security-policy"), res.headers.get("content-disposition")];
+  };
+  const locked = ["nosniff", "sandbox; default-src 'none'", "attachment"];
+  assert.deepEqual(await headers("text/html"), locked);
+  assert.deepEqual(await headers("image/svg+xml"), locked);
+  assert.deepEqual(await headers("application/xhtml+xml"), locked);
+  assert.deepEqual(await headers("image/jpeg"), ["nosniff", null, null]);
+  assert.deepEqual(await headers("video/mp4"), ["nosniff", null, null]);
+  assert.deepEqual(await headers("application/pdf"), ["nosniff", null, null]);
+  await t.stop();
+});
+
+test("a replay step with no contact, and businessSends on a different provider, give a clear error", async () => {
+  const t = await start();
+  const session = { format: SESSION_FORMAT, contacts: [], steps: [{ at: 0, expect: { type: "text" } }] };
+  await assert.rejects(t.sandbox.replay(session as Json), /Step 1 has "expect" and no contact/).catch(async (error) => { await t.stop(); throw error; });
+  const act = { format: SESSION_FORMAT, contacts: [], steps: [{ at: 0, do: { type: "text", text: "hi" } }] };
+  // A failed action is a difference in the report, with a clear text.
+  const report = await t.sandbox.replay(act as Json).finally(() => t.stop());
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.differences.map((d) => [d.step, d.kind, d.message]), [[1, "action failed", 'The action "text" needs a contact.']]);
+
+  const twilio = await start({ provider: "twilio" });
+  assert.throws(() => twilio.sandbox.businessSends("1", { to: "1", type: "text", text: { body: "x" } }), /businessSends has the format of Meta, and the provider Twilio/);
+  await twilio.stop();
 });

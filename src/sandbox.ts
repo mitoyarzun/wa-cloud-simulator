@@ -42,6 +42,9 @@ interface Recording {
   contacts: SessionContact[];
 }
 
+/** The names of this computer in a Host header. */
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+
 /** A page with its compiled script in it. The script is in dist/pages after a build. */
 const pages = new Map<string, string>();
 function page(name: string): string {
@@ -100,6 +103,9 @@ function digits(value: unknown): string {
  * - numberPrefix: the start of a generated contact number. Default "1": country code 1. Such a number is
  *   <area code> 555 01XX, the range that the numbering plan keeps for numbers that are not real.
  * - names: the set of names for a random contact: "en" or "es". Default "en".
+ * - allowHosts: more host names that the sandbox answers to. It answers to localhost and to
+ *   host.docker.internal. A request with a different Host header gets status 403, because a page of a hostile
+ *   site can point its own name at this computer. Give the name of a tunnel here.
  * - token: a secret for the control API. No value: no check, which is correct when only you can reach the
  *   port. With a value, a request to /api/ needs the header `authorization: Bearer <token>`. The page gets
  *   the token from its address, `/#token=<token>`, and keeps it for that tab.
@@ -125,6 +131,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     numberPrefix: digits(options.numberPrefix ?? "1"),
     names: nameSet(options.names),
     token: String(options.token ?? ""),
+    allowHosts: (options.allowHosts ?? []).map((name) => String(name).trim().toLowerCase()).filter(Boolean),
     retryDelays: Array.isArray(options.retryDelays) ? options.retryDelays.map(Number) : [0, 3000, 12000],
     /** More headers for each webhook. Some providers let the app set them. */
     webhookHeaders: {},
@@ -944,9 +951,17 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const method = req.method ?? "GET";
 
-    // The interface.
+    // A page of a hostile site can point its own name at 127.0.0.1, and then its requests arrive here with
+    // that name. The sandbox answers only to the names of this computer, and to the names that the user permits.
+    const host = String(req.headers.host ?? "").toLowerCase();
+    const name = host.replace(/:\d+$/, "");
+    if (!LOCAL_HOST.test(host) && name !== "host.docker.internal" && !cfg.allowHosts.includes(name)) {
+      return send(res, 403, { error: `This sandbox does not answer to the host name "${name}". It answers to localhost. To permit one more name, start it with --allow-host <name>.` });
+    }
+
+    // The interface. A page of a different site must not put it in a frame.
     if (method === "GET" && (path === "/" || path === "/plain")) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "content-security-policy": "frame-ancestors 'none'", "x-content-type-options": "nosniff" });
       res.end(page(path === "/" ? "ui" : "plain"));
       return;
     }
@@ -969,7 +984,16 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
       const found = getMedia(file[1]);
       const until = Number(url.searchParams.get("until"));
       if (!found || (until && cfg.now() > until)) return send(res, 404, { error: found ? "The address of this media file is too old. Ask for a new one with GET /<media id>." : "no media" });
-      res.writeHead(200, { "content-type": found.mime, "content-length": found.bytes.length, "cache-control": "no-store" });
+      // A contact file can be HTML or SVG with a script in it. The browser must not run it with the rights of
+      // this page: only a picture, a video, an audio file and a PDF open as they are.
+      const plain = /^(image\/(?!svg)|video\/|audio\/|application\/pdf$)/i.test(found.mime);
+      res.writeHead(200, {
+        "content-type": found.mime,
+        "content-length": found.bytes.length,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        ...(plain ? {} : { "content-security-policy": "sandbox; default-src 'none'", "content-disposition": "attachment" }),
+      });
       res.end(found.bytes);
       return;
     }
@@ -977,9 +1001,8 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     // The control API, for the interface and for scripts. A page of a different site in the browser must
     // not use it: the request must name this computer as the host, and a browser must send it from this page.
     if (path.startsWith("/api/")) {
-      const host = String(req.headers.host ?? "");
       const origin = req.headers.origin;
-      if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return send(res, 403, { error: "The control API answers only to localhost." });
+      if (!LOCAL_HOST.test(host)) return send(res, 403, { error: "The control API answers only to localhost." });
       if (origin && origin !== `http://${host}`) return send(res, 403, { error: "The control API does not answer to a page of a different site." });
       if (!allowed(req)) return send(res, 401, { error: "This sandbox has a token. A program sends it in the header authorization: Bearer <token>. In the browser, open the address that the sandbox printed at its start: it ends with #token=..." });
     }
@@ -1106,7 +1129,10 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     contactSends, contactReads, contactDeletes, addMedia, closeWindow, reset,
     /** One send request in the Meta format. Only for a provider with that format. */
     // A provider with no `send` throws a TypeError here, as before.
-    businessSends: (phoneNumberId: string, body: Json, version?: string | null) => provider.send!(ctx, phoneNumberId, body, version),
+    businessSends: (phoneNumberId: string, body: Json, version?: string | null) => {
+      if (!provider.send) throw new Error(`businessSends has the format of Meta, and the provider ${provider.label} has a different one. Send the request to the API of the sandbox.`);
+      return provider.send(ctx, phoneNumberId, body, version);
+    },
     advanceClock, resetClock, setAutosave, setNames, flush: writeNow, setFaults, setPrices, setAuto, setAutoMany, startRecording, stopRecording,
     replay: (session: Session, options?: ReplayOptions) => replay(self, session, options),
   };

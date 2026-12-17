@@ -295,6 +295,8 @@ export interface SandboxOptions {
   numberPrefix?: string | number;
   names?: string;
   token?: string;
+  /** More host names that the sandbox answers to, for example the name of a tunnel. */
+  allowHosts?: string[];
   statusUrl?: string;
   signBase?: string;
   accountSid?: string;
@@ -318,6 +320,7 @@ export interface Config {
   numberPrefix: string;
   names: string;
   token: string;
+  allowHosts: string[];
   retryDelays: number[];
   webhookHeaders: Record<string, string>;
   statusUrl: string;

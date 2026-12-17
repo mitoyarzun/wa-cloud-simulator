@@ -3,6 +3,27 @@
 Each version of the package has a section here, with the newest version first. A test fails when the version
 in `package.json` has no section, so add the section in the same commit as the new version number.
 
+## 0.3.1 (2026-12-17)
+
+### Security
+
+- The sandbox answers only to the host names of the computer. Before, only the control API had this rule, and
+  a hostile web page could reach the provider API with DNS rebinding. **If your app reaches the sandbox with a
+  different name, for example through a tunnel, start the sandbox with `--allow-host <name>`.**
+  `host.docker.internal` is permitted.
+- A media file of a kind that can run a script (HTML, SVG and others) is a download now, with a
+  `Content-Security-Policy: sandbox` header. Pictures, videos, audio files and PDF files open as before.
+- The page does not load a media address that points at the sandbox itself. A bot could stop the page with it.
+- A link button opens only an `http` or `https` address. A `javascript:` address is text only.
+- The pages refuse a frame.
+
+### Fixed
+
+- A price of 1 or more showed as `USD 1.` in place of `USD 1.00`.
+- A replay step with `expect` and no contact gives a clear error. An action with no contact is a clear line
+  in the report.
+- `businessSends` on a sandbox for Twilio gives a clear error.
+
 ## 0.3.0 (2026-12-17)
 
 ### New

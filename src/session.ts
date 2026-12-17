@@ -61,7 +61,7 @@ function idBack(sandbox: Sandbox, waId: string, dir: "in" | "out", back: unknown
 export async function perform(sandbox: Sandbox, waId: string | null, action: Action | null | undefined): Promise<unknown> {
   // No action: an empty object, which ends at the "Unknown action" error.
   const a = action ?? ({} as Action);
-  // A step with no contact gets the error of the call that needs one.
+  if (waId == null && a.type !== "advance") throw new Error(`The action "${a.type ?? "none"}" needs a contact.`);
   const id = waId as string;
   const quote = a.quote !== undefined ? idBack(sandbox, id, "out", a.quote) : undefined;
   if (a.type === "advance") return sandbox.advanceClock((Number(a.hours) || 0) * 3600_000);
@@ -136,6 +136,7 @@ export async function replay(sandbox: Sandbox, session: Session, options: Replay
     const key = step.contact;
     if (key && !ids.has(key)) throw new Error(`Step ${i + 1} names the contact "${key}", and the file does not have it.`);
     if (step.expect) {
+      if (!key) throw new Error(`Step ${i + 1} has "expect" and no contact.`);
       // A reaction of the business changes a message. It is not a row of the chat, and the replay does not compare it.
       if (step.expect.type !== "reaction") pending.get(key!)!.push({ step: i + 1, expect: step.expect });
       continue;

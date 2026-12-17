@@ -368,6 +368,20 @@ fails when 50 connections open in the same instant. Production can get such a bu
 `--concurrency <n>` changes the limit, and 0 removes it. The "Send as all" dialog changes it while
 the sandbox runs, and so does `POST /api/config` `{concurrency}`.
 
+## Host names
+
+The sandbox answers only to requests for `localhost`, `127.0.0.1`, `[::1]` and `host.docker.internal`. A request
+with a different `Host` header gets status 403. Without this rule, a hostile web page can point its own name at
+your computer and send messages through the sandbox.
+
+If your app reaches the sandbox through a tunnel or a different name, permit that name:
+
+```sh
+npx wa-cloud-simulator --allow-host "my-tunnel.example.com"
+```
+
+A permitted name opens the provider API and the page. The control API (`/api/...`) stays with `localhost`.
+
 ## Limits
 
 - The coverage is partial. `docs/COVERAGE.md` lists each payload.
