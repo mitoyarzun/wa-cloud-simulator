@@ -395,9 +395,26 @@ test("the command line removes control characters of an app, and checks its opti
   assert.deepEqual(await bin(["--token"]), { code: 2, out: "", err: "The option --token needs a value.\n" });
   assert.equal((await bin(["--token", "--no-autosave"])).code, 2);
   assert.deepEqual(await bin(["sned", "alice", "hi"]), { code: 2, out: "", err: '"sned" is not a command. See --help.\n' });
+  // A wrong option must not start a sandbox with the default value.
+  assert.deepEqual(await bin(["--webhok-url", "http://localhost:9999/x"]), { code: 2, out: "", err: "--webhok-url is not an option. Did you mean --webhook-url? See --help.\n" });
+  assert.deepEqual(await bin(["demo", "--prot=9000"]), { code: 2, out: "", err: "--prot is not an option. Did you mean --port? See --help.\n" });
+  assert.equal((await bin(["-p", "9000"])).err, "-p is not an option. See --help.\n");
+  assert.equal((await bin(["--url", "http://localhost:1"])).code, 2);
+  assert.equal((await bin(["--strict=no"])).err, "The option --strict takes no value.\n");
+  assert.equal((await bin(["send", "alice", "hi", "--wiat", "100"])).err, "--wiat is not an option. Did you mean --wait? See --help.\n");
+  assert.equal((await bin(["--names", "fr"])).err, 'Unknown name set "fr". Use one of: en, es.\n');
+  for (const wrong of ["abc", "0", "70000", "80.5"]) assert.deepEqual(await bin(["--port", wrong]), { code: 2, out: "", err: `The port is a number from 1 to 65535. "${wrong}" is not one.\n` });
+
   const probe = await startSandbox();
+  open.push(probe);
   const port = new URL(probe.graphBase).port;
-  await probe.stop();
+  // The port is in use: one line, for each way to start.
+  for (const first of [[], ["demo"]]) {
+    const busy = await bin([...first, "--port", port, "--no-autosave"]);
+    assert.equal(busy.code, 1);
+    assert.match(busy.err, new RegExp(`^Port ${port} is in use\\. If a sandbox runs there, open http://localhost:${port}\\. .*\\n$`));
+  }
+  await open.pop()!.stop();
   const joined = await bin([`--port=${port}`, "--token=s3 cret", "--no-autosave"]);
   assert.match(joined.out, new RegExp(`wa-cloud-simulator is at http://localhost:${port}/#token=s3%20cret\\n`));
   assert.match(joined.out, /Token: {12}on/);
