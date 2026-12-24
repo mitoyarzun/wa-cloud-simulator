@@ -72,6 +72,7 @@ No row is compared with a capture from the real API. Test with a real number bef
 | The first 1,000 service messages of each month have no charge | Official |
 | A template is a utility message until you set its category | A choice of the sandbox. It does not know the templates of an account |
 | A message to a number with no chat makes a contact with that number | A choice of the sandbox |
+| A `to` with less than 7 or more than 15 digits: error 100 as the answer | Not in the documents. The code is a guess |
 | The lint warns of a field that the documents do not name | Meta: error 100 for "unsupported or misspelled parameters". No page says when |
 | The lint warns of two buttons with the same id or title | Official: "must be unique". The error of Meta is not in the documents |
 

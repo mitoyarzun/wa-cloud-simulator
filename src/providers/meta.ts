@@ -139,6 +139,7 @@ export function metaProvider(options: MetaProviderOptions = {}): MetaProvider {
 
     const to = ctx.digits(body.to);
     if (!to) return graphError(400, 100, "(#100) The parameter to is required.");
+    if (to.length < LIMITS.numberMin || to.length > LIMITS.numberMax) return graphError(400, 100, "(#100) Invalid parameter", `to is not a phone number. A number has ${LIMITS.numberMin} to ${LIMITS.numberMax} digits, with the country code.`);
     const type = String(body.type ?? "text");
     const record = ctx.newRecord(type);
     let kind: MessageKind = "text";

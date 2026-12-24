@@ -19,6 +19,9 @@ export const LIMITS = {
   ctaDisplayText: 20,
   caption: 1024,
   filename: 240,
+  /** The digits of a phone number with its country code. */
+  numberMin: 7,
+  numberMax: 15,
   /** Seconds that the address of a media file stays valid after `GET /<media id>`. */
   mediaUrlSeconds: 300,
   /** Days that the media id of a message of a contact stays valid. */
