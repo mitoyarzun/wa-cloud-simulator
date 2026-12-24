@@ -17,6 +17,7 @@ export function lint(body: Json): Warning[] {
   for (const key of Object.keys(body)) if (!TOP_FIELDS.has(key)) warn(key, `The documents do not name the field "${key}".`);
   if (body.recipient_type !== undefined && body.recipient_type !== "individual") warn("recipient_type", `The only documented value is "individual".`);
   if (typeof body.to === "string" && /[^\d+]/.test(body.to)) warn("to", "The number has characters that are not digits. Send only digits, with the country code.");
+  if (typeof body.biz_opaque_callback_data === "string" && body.biz_opaque_callback_data.length > LIMITS.callbackData) warn("biz_opaque_callback_data", `${body.biz_opaque_callback_data.length} characters. The limit is ${LIMITS.callbackData}.`);
   if (body.type === undefined && body.status === undefined) warn("type", `No "type". The sandbox uses "text".`);
 
   const type = body.type ?? "text";

@@ -19,6 +19,7 @@ export const LIMITS = {
   ctaDisplayText: 20,
   caption: 1024,
   filename: 240,
+  callbackData: 512,
   /** The digits of a phone number with its country code. */
   numberMin: 7,
   numberMax: 15,
