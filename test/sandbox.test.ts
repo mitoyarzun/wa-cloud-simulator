@@ -113,6 +113,15 @@ test("the send request is checked: token, line, buttons", async () => {
   const body = { messaging_product: "whatsapp", to: "14155550101", type: "text", text: { body: "x" } };
   assert.equal((await t.graph(`${PHONE}/messages`, body, "")).status, 401);
   assert.equal((await t.graph("999/messages", body)).status, 400);
+  // A wrong number gets the error object of the Graph API, and makes no contact.
+  for (const to of ["12", "1234567890123456"]) {
+    const wrong = await t.graph(`${PHONE}/messages`, { ...body, to });
+    assert.equal(wrong.status, 400);
+    const { error } = (await wrong.json()) as Json;
+    assert.deepEqual([error.code, error.type], [100, "OAuthException"]);
+    assert.match(error.error_data.details, /7 to 15 digits/);
+  }
+  assert.equal(t.sandbox.snapshot().contacts.length, 1);
   const four = [1, 2, 3, 4].map((n) => ({ type: "reply", reply: { id: `b${n}`, title: `B${n}` } }));
   const res = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "interactive", interactive: { type: "button", body: { text: "x" }, action: { buttons: four } } });
   assert.equal(res.status, 400);
