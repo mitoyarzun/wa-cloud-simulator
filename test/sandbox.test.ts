@@ -133,6 +133,11 @@ test("a picture of a contact downloads in two steps", async () => {
   assert.equal(info.file_size, 9);
   const bytes = await (await fetch(info.url, { headers: { authorization: "Bearer t" } })).text();
   assert.equal(bytes, "fake-jpeg");
+  // The second step needs the access token too. The page uses the address with no end time, and needs none.
+  const bare = await fetch(info.url);
+  assert.equal(bare.status, 401);
+  assert.equal(((await bare.json()) as Json).error.code, 190);
+  assert.equal((await fetch(info.url.split("?")[0])).status, 200);
   await t.stop();
 });
 

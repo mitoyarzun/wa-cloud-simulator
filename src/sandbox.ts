@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 
 import { CATEGORIES, CHECKED, GRAPH_VERSION, LIMITS, isCategory } from "./meta.js";
 import { providerOf } from "./providers/index.js";
+import { graphError } from "./providers/meta.js";
 import { ROOT } from "./root.js";
 import { DEFAULT_MASKS, SESSION_FORMAT, replay, shapeOf } from "./session.js";
 import type {
@@ -983,6 +984,11 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     if (method === "GET" && file) {
       const found = getMedia(file[1]);
       const until = Number(url.searchParams.get("until"));
+      // Meta refuses this download with no access token, and a bot that forgets the header must fail here too.
+      if (until && !/^Bearer \S+/.test(req.headers.authorization ?? "")) {
+        const out = graphError(401, 190, "Invalid OAuth access token - Cannot parse access token", "The download of a media file needs the same header as GET /<media id>: authorization: Bearer <access token>.");
+        return send(res, out.status, out.json);
+      }
       if (!found || (until && cfg.now() > until)) return send(res, 404, { error: found ? "The address of this media file is too old. Ask for a new one with GET /<media id>." : "no media" });
       // A contact file can be HTML or SVG with a script in it. The browser must not run it with the rights of
       // this page: only a picture, a video, an audio file and a PDF open as they are.
