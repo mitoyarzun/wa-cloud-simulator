@@ -90,6 +90,7 @@ export function statusWire(ctx: ProviderContext, { record, contact, status, reas
     status,
     timestamp: ctx.seconds(),
     recipient_id: contact.waId,
+    ...(record.callbackData ? { biz_opaque_callback_data: record.callbackData } : {}),
     ...(bare ? {} : status === "failed" ? { errors: [statusError(reason!)] } : status === "read" ? {} : { pricing: ctx.pricingOf(record) }),
   };
 }
@@ -142,6 +143,7 @@ export function metaProvider(options: MetaProviderOptions = {}): MetaProvider {
     if (to.length < LIMITS.numberMin || to.length > LIMITS.numberMax) return graphError(400, 100, "(#100) Invalid parameter", `to is not a phone number. A number has ${LIMITS.numberMin} to ${LIMITS.numberMax} digits, with the country code.`);
     const type = String(body.type ?? "text");
     const record = ctx.newRecord(type);
+    if (typeof body.biz_opaque_callback_data === "string" && body.biz_opaque_callback_data) record.callbackData = body.biz_opaque_callback_data;
     let kind: MessageKind = "text";
 
     if (type === "text") {

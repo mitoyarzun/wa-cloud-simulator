@@ -93,6 +93,8 @@ export interface MessageRecord {
   reactionOut?: string;
   deleted?: boolean;
   warnings?: Warning[];
+  /** `biz_opaque_callback_data` of the send request. Each status webhook of the message has it. */
+  callbackData?: string;
   /** The Graph API version in the path of the send request. */
   version?: string;
   /** The text of a failure. */

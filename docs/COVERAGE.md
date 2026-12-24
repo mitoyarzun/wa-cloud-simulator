@@ -51,6 +51,7 @@ No row is compared with a capture from the real API. Test with a real number bef
 | `messages`: `edit`, `sticker`, `contacts`, `system` | No | |
 | `statuses`: `sent`, `delivered`, `read` | Yes | Official |
 | `statuses`: `pricing` with `type`, `category`, `subtype` | Yes, on `sent` and `delivered` | Official. The pages do not agree on which statuses have it |
+| `statuses`: `biz_opaque_callback_data`, when the send request has it. 512 characters | Yes, on each status | Official. The limit is from an old page |
 | `statuses`: `conversation` | No | Official: v24.0 and later do not send it |
 | `statuses`: `played` | No | |
 | `statuses`: `failed` with `errors` (`code`, `title`, `message`, `error_data.details`, `href`) | Yes | Official |

@@ -92,6 +92,27 @@ test("a plain message outside the window fails with 131047, and a template passe
   await t.stop();
 });
 
+test("each status of a message has the callback data of its send request", async () => {
+  const t = await start();
+  t.sandbox.addContact({ waId: "14155550101" });
+  await t.sandbox.contactSends("14155550101", { type: "text", text: "hi" });
+  const send = async (extra: Json) => {
+    const from = t.hooks.length;
+    await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "text", text: { body: "x" }, ...extra });
+    await t.settle();
+    await t.sandbox.contactReads("14155550101");
+    return t.hooks.slice(from).map((h) => value(h).statuses[0]);
+  };
+  const tracked = await send({ biz_opaque_callback_data: "order-77" });
+  assert.deepEqual(tracked.map((s) => [s.status, s.biz_opaque_callback_data]), [["sent", "order-77"], ["delivered", "order-77"], ["read", "order-77"]]);
+  // No value: no field.
+  assert.ok((await send({})).every((s) => !("biz_opaque_callback_data" in s)));
+  // A failure has it too.
+  t.advance(25 * 3600_000);
+  assert.deepEqual((await send({ biz_opaque_callback_data: "late" })).map((s) => [s.status, s.biz_opaque_callback_data]), [["failed", "late"]]);
+  await t.stop();
+});
+
 test("a tap on a reply button arrives as an interactive message with its context", async () => {
   const t = await start();
   t.sandbox.addContact({ waId: "14155550101" });
