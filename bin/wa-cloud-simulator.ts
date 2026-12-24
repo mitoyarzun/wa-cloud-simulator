@@ -44,6 +44,9 @@ Usage: wa-cloud-simulator [options]
   --allow-host <names>    More host names that the sandbox answers to, with commas between them,
                           for example the name of a tunnel. Default: localhost and
                           host.docker.internal only.                     (WACS_ALLOW_HOST)
+  --strict                Refuse a send request that breaks a documented limit, with error 100: a text
+                          that is too long, or two buttons with the same id or title. Default: the
+                          message passes with a warning. Not for Twilio. (WACS_STRICT=1)
   --token <text>          A secret for the control API and the page. Default: none, which is correct
                           when only you can reach the port. Set it on a shared computer and
                           with a forwarded port. Prefer the variable: other users of the
@@ -147,6 +150,7 @@ const sandbox = createSandbox({
   token: option("--token", "WACS_TOKEN"),
   allowHosts: (option("--allow-host", "WACS_ALLOW_HOST") ?? "").split(","),
   provider: option("--provider", "WACS_PROVIDER"),
+  strict: args.includes("--strict") || /^(1|true)$/i.test(process.env.WACS_STRICT ?? ""),
   statusUrl: option("--status-url", "WACS_STATUS_URL"),
   signBase: option("--sign-base", "WACS_SIGN_BASE"),
   accountSid: option("--account-sid", "WACS_ACCOUNT_SID"),
@@ -188,6 +192,7 @@ else sandbox.server.listen(port, "127.0.0.1", () => {
     `wa-cloud-simulator is at ${pageUrl()}\n` +
       sandbox.lines(port).map(([label, value]) => `  ${`${label}:`.padEnd(18)}${value}\n`).join("") +
       `  Autosave:         ${sandbox.snapshot().config.autosave ? `on, to ${c.dataFile}` : "off"}\n` +
+      `  Limits:           ${c.strict ? "strict: a request over a documented limit gets error 100" : "a warning only. --strict refuses the request"}\n` +
       `  Token:            ${c.token ? "on: the control API and the page need it" : "off"}\n`,
   );
   // mcp --start: the sandbox and the MCP server are one process. The end of the input stops the two.
