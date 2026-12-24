@@ -311,7 +311,8 @@ WACS_TOKEN="a long random text" npx wa-cloud-simulator --webhook-url "..." --app
   the computer can see the options of a command.
 - The Graph API side stays as it is: your bot sends its own access token, and the sandbox accepts each one.
   A person who can reach the port can thus still write into a chat as the business.
-- The media files at `/media/<id>` have no token check. Their protection is the random id.
+- The media files at `/media/<id>` do not check this token. Their protection is the random id. The address that
+  `GET /<media id>` gives to your bot needs the access token of the bot, as with Meta. Each value passes.
 
 ## Record and replay
 

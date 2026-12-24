@@ -27,6 +27,7 @@ No row is compared with a capture from the real API. Test with a real number bef
 | `context.message_id` (a quoted reply) | Yes | Official |
 | `status: "read"` with `typing_indicator` | Yes | Not checked on 15 December 2026 |
 | `GET /<media id>`, then the download of `url` | Yes | Official |
+| The download of `url` needs the access token: status 401 and error 190 with none | Yes | Official: "the request will fail". The status and the code are a guess |
 | The media address is valid for 5 minutes, then 404 | Yes | Official |
 | The media id of a received message is valid for 7 days | Yes | Official |
 | `recipient` with a business-scoped user id in place of `to` | No | Official |

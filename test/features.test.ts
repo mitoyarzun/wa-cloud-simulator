@@ -108,9 +108,10 @@ test("one clock: the window closes and the media address gets too old", async ()
   await alice.sendMedia(Buffer.from("fake"), "image/jpeg");
   const id = values()[0].messages[0].image.id;
   const info = (await (await fetch(`${wa.graphBase}/${GRAPH_VERSION}/${id}`, { headers: { authorization: "Bearer t" } })).json()) as Json;
-  assert.equal((await fetch(info.url)).status, 200);
+  const download = async () => (await fetch(info.url, { headers: { authorization: "Bearer t" } })).status;
+  assert.equal(await download(), 200);
   wa.advance(25);
-  assert.equal((await fetch(info.url)).status, 404);
+  assert.equal(await download(), 404);
   await say(alice.waId, { type: "text", text: { body: "tarde" } });
   await settle();
   assert.equal(alice.last?.status, "failed");
