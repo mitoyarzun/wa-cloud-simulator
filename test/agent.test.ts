@@ -138,6 +138,31 @@ test("the command line: the options, the text and JSON results, and the exit cod
   assert.equal((await cli("contacts")).text, 'No contacts. Add one: add "Alice"');
 });
 
+test("the command line: a webhook that failed is in the text, and gives code 1 when no answer came", async () => {
+  let answer: () => Response = () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); };
+  // The app answers only the messages. An answer to a status would make the next status, with no end.
+  const wa = await startSandbox({ handler: async (request) => (((await request.json()) as Json).entry[0].changes[0].value.messages ? answer() : new Response("ok")) });
+  open.push(wa);
+  const alice = wa.contact("Alice");
+  const cli = (...argv: string[]) => run([...argv, "--url", wa.graphBase], {});
+  for (const wait of ["0", "150"]) {
+    const down = await cli("send", "alice", "hi", "--wait", wait);
+    assert.equal(down.code, 1);
+    assert.equal(down.text, "The webhook failed: No answer from http://app.test/webhook: ECONNREFUSED");
+  }
+  answer = () => new Response("wrong signature", { status: 401 });
+  const refused = await cli("media", "alice", "--wait", "150");
+  assert.deepEqual([refused.code, refused.text], [1, "The webhook failed with status 401: wrong signature"]);
+  // The app sent its answer, and then failed. The text has the two.
+  answer = () => { wa.sandbox.businessSends(wa.phoneNumberId, { messaging_product: "whatsapp", to: alice.waId, type: "text", text: { body: "hello" } }); return new Response("crash", { status: 500 }); };
+  const half = await cli("send", "alice", "hi", "--wait", "1500");
+  assert.deepEqual([half.code, half.text], [0, "business: hello\nThe webhook failed with status 500: crash"]);
+  answer = () => new Response("ok");
+  const quiet = await cli("send", "alice", "hi", "--wait", "150");
+  assert.deepEqual([quiet.code, quiet.text], [0, "(no answer of the business in this time)"]);
+  assert.deepEqual((await cli("send", "alice", "hi", "--wait", "0")).text, "Sent as Alice.");
+});
+
 const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" } };
 
 test("MCP with the initialize step: the versions, the tools and a conversation", async () => {
