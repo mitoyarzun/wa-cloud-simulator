@@ -2,6 +2,7 @@
 // Each command is one call of the client, so a shell script or a coding agent can test an app with them.
 
 import { SandboxError, connect, line } from "./client.js";
+import { notAnOption } from "./options.js";
 import type { Client, ConnectOptions, Faults, TurnResult } from "./client.js";
 
 /** The options of a command line: a text, or `true` for an option that has no value. */
@@ -48,8 +49,12 @@ export const CLIENT_HELP = `Commands for a sandbox that runs. Each one takes --u
 
 export const CLIENT_COMMANDS = ["status", "contacts", "add", "remove", "send", "tap", "media", "chat", "expect", "read", "close-window", "webhooks", "clock", "faults", "reset"];
 
-/** Splits the arguments into words and options. An option in `flags` has no value. */
-export function parse(argv: string[], flags: string[] = ["json", "yes", "start", "no-wait", "help"]): { words: string[]; options: CliOptions } {
+/** The options of the commands for a sandbox that runs: those with no value, and all of them. */
+const CLIENT_FLAGS = ["json", "yes", "start", "no-wait", "help"];
+const CLIENT_OPTIONS = [...CLIENT_FLAGS, "url", "port", "token", "wait", "number", "caption", "kind", "last"];
+
+/** Splits the arguments into words and options. An option in `flags` has no value. With `known`, a different name is an error. */
+export function parse(argv: string[], flags: string[] = CLIENT_FLAGS, known?: string[]): { words: string[]; options: CliOptions } {
   const words: string[] = [], options: CliOptions = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -57,6 +62,7 @@ export function parse(argv: string[], flags: string[] = ["json", "yes", "start",
     // "+25" and "-5" are words, not options.
     if (!arg.startsWith("--")) { words.push(arg); continue; }
     const [key, inline] = arg.slice(2).split(/=(.*)/s) as [string, string | undefined];
+    if (known && !known.includes(key)) throw new SandboxError(notAnOption(`--${key}`, known));
     if (inline !== undefined) options[key] = inline;
     else if (flags.includes(key)) options[key] = true;
     else if (argv[i + 1] !== undefined) options[key] = argv[++i];
@@ -117,7 +123,7 @@ function turnResult(out: TurnResult, waited: boolean, done: string): CommandResu
  * Runs one command. The result: { code, text, json }. `text` is for a person, `json` for a program.
  */
 export async function run(argv: string[], env: NodeJS.ProcessEnv = process.env, deps: { connect?: (options: ConnectOptions) => Client } = {}): Promise<CommandResult> {
-  const { words, options } = parse(argv);
+  const { words, options } = parse(argv, CLIENT_FLAGS, CLIENT_OPTIONS);
   const [command, ...rest] = words;
   const wa = (deps.connect ?? connect)(target(options, env));
   const waitMs = Number(options.wait ?? 5000);

@@ -8,10 +8,17 @@ import { join } from "node:path";
 import { CLIENT_COMMANDS, CLIENT_HELP, main as clientMain, parse, target } from "../src/cli.js";
 import { connect } from "../src/client.js";
 import { serve } from "../src/mcp.js";
+import { notAnOption } from "../src/options.js";
 import { ROOT } from "../src/root.js";
 import { createSandbox } from "../src/sandbox.js";
+import type { SandboxOptions } from "../src/sandbox.js";
 import { providerOf } from "../src/providers/index.js";
 import { formatReport } from "../src/session.js";
+
+/** The options of a new sandbox. Those in FLAGS have no value. "url" and "start" are for the command mcp. */
+const FLAGS = ["strict", "autosave", "no-autosave"];
+const VALUES = ["port", "provider", "webhook-url", "app-secret", "status-url", "sign-base", "account-sid", "phone-number-id", "display-number", "window-hours", "concurrency", "number-prefix", "names", "allow-host", "token", "data", "timeout"];
+const MCP_FLAGS = ["start", "json"], MCP_VALUES = ["url"];
 
 const HELP = `wa-cloud-simulator: a local stand-in for the WhatsApp Cloud API, with fake contacts.
 
@@ -74,17 +81,44 @@ if (args[0] !== undefined && !args[0].startsWith("-") && !["demo", "replay", "mc
   process.stderr.write(`"${args[0]}" is not a command. See --help.\n`);
   process.exit(2);
 }
+/** Stops with a clear line, not with a stack trace. */
+function stop(text: string, code = 2): never {
+  process.stderr.write(`${text}\n`);
+  process.exit(code);
+}
+{
+  const flags = args[0] === "mcp" ? [...FLAGS, ...MCP_FLAGS] : FLAGS;
+  const values = args[0] === "mcp" ? [...VALUES, ...MCP_VALUES] : VALUES;
+  for (let i = 0; i < args.length; i++) {
+    if (!args[i].startsWith("-")) continue;
+    const [name, inline] = args[i].split(/=(.*)/s) as [string, string | undefined];
+    const key = name.startsWith("--") ? name.slice(2) : "";
+    if (flags.includes(key)) {
+      if (inline !== undefined) stop(`The option ${name} takes no value.`);
+    } else if (!values.includes(key)) stop(notAnOption(name, [...flags, ...values, "help"]));
+    // The next argument is the value. `option` reports a value that is not there.
+    else if (inline === undefined && args[i + 1] !== undefined && !args[i + 1].startsWith("--")) i += 1;
+  }
+}
 const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 /** mcp: standard output has only protocol messages, so each other line goes to standard error. */
 const mcp = args[0] === "mcp";
+/** mcp: the address and the token of the sandbox that it drives. */
+function mcpTarget() {
+  try {
+    return target(parse(args.slice(1), [...FLAGS, ...MCP_FLAGS]).options);
+  } catch (error) {
+    return stop((error as Error).message);
+  }
+}
 const say = (text: string) => (mcp ? process.stderr : process.stdout).write(text);
 if (mcp && !args.includes("--start")) {
-  await serve({ client: connect(target(parse(args.slice(1)).options)), version: VERSION });
+  await serve({ client: connect(mcpTarget()), version: VERSION });
   process.exit(0);
 }
 if (mcp) {
   // --start: use the sandbox that runs at the address. Start one in this process only when none answers.
-  const client = connect(target(parse(args.slice(1)).options));
+  const client = connect(mcpTarget());
   const there = await client.state().then(() => true, (error: Error) => /has a token/.test(error.message));
   if (there) {
     await serve({ client, version: VERSION });
@@ -99,13 +133,14 @@ function option(flag: string, env: string): string | undefined {
   if (i < 0) return process.env[env];
   // A missing value must not pass in silence: "--token" with no value would start a sandbox with no token.
   if (args[i + 1] === undefined || args[i + 1].startsWith("--")) {
-    process.stderr.write(`The option ${flag} needs a value.\n`);
-    process.exit(2);
+    stop(`The option ${flag} needs a value.`);
   }
   return args[i + 1];
 }
 
-const port = Number(option("--port", "WACS_PORT") ?? 8790);
+const portText = option("--port", "WACS_PORT") ?? "8790";
+const port = Number(portText);
+if (!/^\d+$/.test(portText) || port < 1 || port > 65535) stop(`The port is a number from 1 to 65535. "${portText}" is not one.`);
 /** The choice of the last run, in the default data file. No file: do not save. */
 function fromFile() {
   try {
@@ -134,11 +169,18 @@ if (args[0] === "demo") {
 try {
   providerOf(option("--provider", "WACS_PROVIDER"));
 } catch (error) {
-  console.error((error as Error).message);
-  process.exit(2);
+  stop((error as Error).message);
 }
 
-const sandbox = createSandbox({
+/** A value that the sandbox refuses, for example an unknown set of names, is a clear line too. */
+function make(options: SandboxOptions) {
+  try {
+    return createSandbox(options);
+  } catch (error) {
+    return stop((error as Error).message);
+  }
+}
+const sandbox = make({
   webhookUrl: demo?.webhookUrl ?? option("--webhook-url", "WACS_WEBHOOK_URL"),
   appSecret: demo?.appSecret ?? option("--app-secret", "WACS_APP_SECRET"),
   phoneNumberId: option("--phone-number-id", "WACS_PHONE_NUMBER_ID"),
@@ -157,6 +199,12 @@ const sandbox = createSandbox({
   dataFile: option("--data", "WACS_DATA") ?? join(homedir(), ".wa-cloud-simulator", `port-${port}.json`),
   // The checkbox of the page decides, and the file keeps that choice. A new --data file saves from the start.
   autosave: args.includes("--no-autosave") || args[0] === "replay" || demo ? false : args.includes("--autosave") ? true : option("--data", "WACS_DATA") !== undefined ? undefined : fromFile(),
+});
+
+sandbox.server.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code === "EADDRINUSE") stop(`Port ${port} is in use. If a sandbox runs there, open http://localhost:${port}. For a second one, use a different port: --port ${port < 65535 ? port + 1 : 8790}`, 1);
+  if (error.code === "EACCES") stop(`This user cannot open port ${port}. Use a port above 1023, for example --port 8790.`, 1);
+  stop(`The sandbox cannot listen on port ${port}: ${error.message}`, 1);
 });
 
 /** The address of the page. With a token, the address gives the token to the page of that tab. */
