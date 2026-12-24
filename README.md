@@ -134,6 +134,7 @@ A large screen with 24 contacts:
 - **Contacts on autopilot.** A contact answers the business after a pause, with a tap or a text.
 - **Record and replay.** Record a session by hand. A replay reports each message of the business that changed.
 - **A request lint.** A warning on each send request that has a field or a length that the documents do not allow.
+  With `--strict`, a request that breaks a documented limit gets error 100, as a test wants it.
 - **More contact actions.** A reaction, a quoted reply, a location, a voice note, a deleted message,
   a message of an unknown kind, a block of the business, and a number with no account.
 - **A test library** for `node:test` and other test runners.
@@ -212,6 +213,10 @@ the time is over, the error shows the full chat. A contact also has `sendMedia`,
 `read`, `block`, `closeWindow`, `messages` and `last`. The sandbox object has `advance(hours)`, `faults({...})`,
 `replay(file)` and `deliveries`. With the option `handler`, the webhooks go to a function in the same
 process: `handler: (request) => app.fetch(request)`.
+
+With `strict: true`, a send request that breaks a documented limit gets error 100 and no message: a text that is too
+long, or two buttons with the same id or title. Without it, the message passes with a warning. `--strict` and
+`WACS_STRICT=1` do the same on the command line. Twilio does not have it.
 
 ## The command line
 

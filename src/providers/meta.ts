@@ -8,7 +8,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 
 import { LIMITS, REQUEST_ERRORS, UNSUPPORTED, statusError } from "../meta.js";
-import { lint } from "../lint.js";
+import { check } from "../lint.js";
 import type { Contact, GraphReply, InboundEvent, Json, MessageKind, MetaProvider, MetaProviderOptions, ProviderContext, StatusInput } from "../types.js";
 
 /** The Graph error envelope. */
@@ -141,6 +141,8 @@ export function metaProvider(options: MetaProviderOptions = {}): MetaProvider {
     const to = ctx.digits(body.to);
     if (!to) return graphError(400, 100, "(#100) The parameter to is required.");
     if (to.length < LIMITS.numberMin || to.length > LIMITS.numberMax) return graphError(400, 100, "(#100) Invalid parameter", `to is not a phone number. A number has ${LIMITS.numberMin} to ${LIMITS.numberMax} digits, with the country code.`);
+    const { warnings, broken } = check(body);
+    if (cfg.strict && broken.length > 0) return graphError(400, 100, "(#100) Invalid parameter", `${broken[0].field}: ${broken[0].message}`);
     const type = String(body.type ?? "text");
     const record = ctx.newRecord(type);
     if (typeof body.biz_opaque_callback_data === "string" && body.biz_opaque_callback_data) record.callbackData = body.biz_opaque_callback_data;
@@ -207,7 +209,7 @@ export function metaProvider(options: MetaProviderOptions = {}): MetaProvider {
     }
 
     const closed = options.closedWindow && type !== "template" && !ctx.windowOpen(to);
-    ctx.businessMessage({ to, record, kind, template: type === "template", quoteId: body.context?.message_id, warnings: lint(body), version, quiet: Boolean(closed) });
+    ctx.businessMessage({ to, record, kind, template: type === "template", quoteId: body.context?.message_id, warnings, version, quiet: Boolean(closed) });
     options.onSent?.(ctx, record, body);
     if (closed) return options.closedWindow!(ctx);
     return { status: 200, json: { messaging_product: "whatsapp", contacts: [{ input: String(body.to), wa_id: to }], messages: [{ id: record.id }] } };

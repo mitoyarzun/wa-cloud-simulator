@@ -189,6 +189,36 @@ test("the lint warns, and the message still passes", async () => {
   await wa.stop();
 });
 
+test("strict: a request that breaks a documented limit gets error 100, and a warning of a different kind passes", async () => {
+  const buttons = (...titles: string[]) => ({ buttons: titles.map((title, i) => ({ type: "reply", reply: { id: `b${i}`, title } })) });
+  const question = (text: string, action: Json) => ({ type: "interactive", interactive: { type: "button", body: { text }, action } });
+  const broken: Array<[string, Json]> = [
+    ["interactive.body.text", question("x".repeat(1025), buttons("Yes"))],
+    ["interactive.action.buttons", question("Sure?", buttons("Yes", "Yes"))],
+    ["image.caption", { type: "image", image: { link: "https://a.test/b.jpg", caption: "x".repeat(1025) } }],
+    ["biz_opaque_callback_data", { type: "text", text: { body: "x" }, biz_opaque_callback_data: "x".repeat(513) }],
+  ];
+  for (const strict of [true, false]) {
+    const { wa, say } = await withBot({ quiet: true, sandbox: { strict } });
+    const alice = wa.contact("Alice");
+    await alice.send("hi");
+    for (const [field, body] of broken) {
+      const res = await say(alice.waId, body);
+      assert.equal(res.status, strict ? 400 : 200, field);
+      if (!strict) { assert.equal(alice.last?.warnings?.[0].field, field); continue; }
+      const { error } = (await res.json()) as Json;
+      assert.equal(error.code, 100);
+      assert.ok(error.error_data.details.startsWith(`${field}: `), error.error_data.details);
+    }
+    assert.equal(alice.messages.filter((m) => m.dir === "out").length, strict ? 0 : broken.length);
+    // At the limit, and with a warning that is only an advice.
+    assert.equal((await say(alice.waId, question("x".repeat(1024), buttons("Yes", "No")))).status, 200);
+    assert.equal((await say(alice.waId, { type: "text", color: "red", text: { body: "x" } })).status, 200);
+    assert.equal(alice.last?.warnings?.[0].field, "color");
+  }
+  await assert.rejects(startSandbox({ provider: "twilio", strict: true }), /strict is for the Meta format only/);
+});
+
 test("the cost meter: a price for each category and each start of a number", async () => {
   const { wa, say, values } = await withBot({ quiet: true });
   wa.sandbox.setPrices({ currency: "USD", freeServicePerMonth: 0, rows: [{ prefix: "", service: 0.01, utility: 0.02, marketing: 0.1 }, { prefix: "44", label: "United Kingdom", service: 0.03, utility: 0.05, marketing: 0.09 }], templates: { promo: "marketing" } });

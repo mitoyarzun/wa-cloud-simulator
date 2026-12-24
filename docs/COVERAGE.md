@@ -75,6 +75,7 @@ No row is compared with a capture from the real API. Test with a real number bef
 | A message to a number with no chat makes a contact with that number | A choice of the sandbox |
 | A `to` with less than 7 or more than 15 digits: error 100 as the answer | Not in the documents. The code is a guess |
 | The lint warns of a field that the documents do not name | Meta: error 100 for "unsupported or misspelled parameters". No page says when |
+| `--strict`: error 100 for a length over its limit and for two buttons with the same id or title | The limits are official. Error 100 has the note "Ensure your parameter is under any length restriction". The exact code and text of each case are a guess |
 | The lint warns of two buttons with the same id or title | Official: "must be unique". The error of Meta is not in the documents |
 
 ## Not modeled, and not checked
