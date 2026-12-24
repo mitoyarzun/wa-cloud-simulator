@@ -236,6 +236,9 @@ npx wa-cloud-simulator chat alice
 business: Welcome to Harbor Kitchen. What do you want to do? [Book a table] [Opening hours] [See the menu]
 ```
 
+When the webhook fails, they print the reason, for example `ECONNREFUSED` when your bot does not run. They end
+with code 1 when the webhook failed and no answer came.
+
 `expect` ends with code 1 when no message of your bot has the text, so a shell script can be a test.
 A contact is a number, a name or a part of a name. `--json` prints each result as JSON.
 
