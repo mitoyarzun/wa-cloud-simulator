@@ -19,6 +19,7 @@ in `package.json` has no section, so add the section in the same commit as the n
 
 - **A message with a media id that the sandbox does not know, or that is too old, gets error 131009** for the
   provider `meta`. Before, each id passed. Upload the file to the sandbox first, or use a `link`.
+- The README is short now. Its reference parts are pages in `docs`, and the rules for patches are in `CONTRIBUTING.md`.
 
 ## 0.4.0 (2026-12-24)
 
