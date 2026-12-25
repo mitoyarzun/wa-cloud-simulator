@@ -81,7 +81,7 @@ export interface MessageRecord {
   footer?: string;
   buttons?: Button[];
   link?: { label: string; url: string };
-  media?: { id?: string; mime: string; url: string; voice?: boolean };
+  media?: { id?: string; mime: string; url: string; voice?: boolean; filename?: string };
   template?: { name: string; language: string; params: Array<{ component: string; value: string }> };
   location?: Location;
   quote?: { id: string; text: string };
@@ -200,6 +200,8 @@ export interface MediaFile {
   mime: string;
   bytes: Buffer;
   sha256: string;
+  /** True for a file that the business uploaded. Its id stays valid for longer than that of a file of a contact. */
+  uploaded?: boolean;
 }
 
 /** A message of a contact in a form that each provider can read. The core fills the fields of its type. */
@@ -421,7 +423,7 @@ export interface ProviderContext {
   /** The address of this sandbox, for an address in a webhook. */
   origin: () => string;
   getMedia: (id: unknown) => MediaFile | undefined;
-  addMedia: (bytes: Buffer, mime: unknown) => MediaFile;
+  addMedia: (bytes: Buffer, mime: unknown, uploaded?: boolean) => MediaFile;
   pricingOf: (record: MessageRecord) => Pricing;
   newRecord: (type: string, hint?: IdHint) => MessageRecord;
   requestFault: () => RequestFault | null;
@@ -430,7 +432,8 @@ export interface ProviderContext {
   businessMessage: (input: BusinessMessageInput) => BusinessMessageResult;
   setTyping: (contact: Contact, on: boolean) => void;
   changed: () => void;
-  readBody: (req: IncomingMessage) => Promise<Buffer>;
+  /** The bytes of the request. `max`: the size limit, by default 100 MB. */
+  readBody: (req: IncomingMessage, max?: number) => Promise<Buffer>;
   jsonBody: (req: IncomingMessage) => Promise<Json>;
   send: (res: ServerResponse, status: number, json: unknown) => void;
 }
@@ -478,6 +481,7 @@ export interface GraphRoute {
 export interface MetaProviderOptions {
   name?: string;
   label?: string;
+  uploads?: boolean;
   route?: (path: string, ctx: ProviderContext, req: IncomingMessage) => GraphRoute | null;
   authorized?: (req: IncomingMessage) => boolean;
   unauthorized?: () => GraphReply;

@@ -3,10 +3,22 @@
 Each version of the package has a section here, with the newest version first. A test fails when the version
 in `package.json` has no section, so add the section in the same commit as the new version number.
 
-## Unreleased
+## 0.5.0 (2026-12-25)
+
+### New
+
+- `POST /<phone id>/media`: the bot uploads a file and gets a media id, with the file types and the size limits of
+  the Meta documents. The id works in an `image`, `video`, `audio` or `document` message, and in `GET /<media id>`
+  with its download. It stays valid for 30 days. This is for the provider `meta` only.
+- The page shows an uploaded file in the chat. An audio message of the business has a player, and a document is a link
+  with its `filename`. This also applies to a message with a `link`.
+- A warning on a message whose file has a type that the documents do not name for that kind of message, for example a PDF
+  in an `image` message.
 
 ### Changed
 
+- **A message with a media id that the sandbox does not know, or that is too old, gets error 131009** for the
+  provider `meta`. Before, each id passed. Upload the file to the sandbox first, or use a `link`.
 - The README is short now. Its reference parts are pages in `docs`, and the rules for patches are in `CONTRIBUTING.md`.
 
 ## 0.4.0 (2026-12-24)
