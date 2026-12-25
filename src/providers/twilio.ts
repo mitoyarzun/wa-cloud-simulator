@@ -315,6 +315,7 @@ export function twilioProvider(): Provider {
   return {
     name: "twilio",
     label: "Twilio",
+    docs: "https://www.twilio.com/docs/whatsapp/api",
 
     /** SM and 32 hexadecimal digits. A message with media has the prefix MM. */
     messageId: (ctx, hint) => sid(hint?.media ? "MM" : "SM"),

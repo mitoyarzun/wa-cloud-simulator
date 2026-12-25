@@ -212,12 +212,14 @@ body.big{grid-template-rows:minmax(0,1fr)}
 body.big #bar,body.big #dock{display:none}
 body.big #desk.tile{grid-template-columns:repeat(var(--cols,3),1fr);grid-template-rows:repeat(var(--rows,2),1fr);grid-auto-rows:auto;overflow:hidden;height:100vh;grid-column:1/-1}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+a.stat { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+a.stat:hover { text-decoration-style: solid; }
 </style>
 </head>
 <body>
 <header id="bar">
   <h1>wa-cloud-simulator</h1>
-  <span class="stat" id="api"></span>
+  <a class="stat" id="api" target="_blank" rel="noreferrer"></a>
   <span class="stat" id="target"></span>
   <span class="stat" id="totals"></span>
   <span id="flags"></span>

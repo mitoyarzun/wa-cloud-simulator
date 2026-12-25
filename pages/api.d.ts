@@ -76,6 +76,7 @@ interface ApiContact {
 interface ApiConfig {
   provider: string;
   providerLabel: string;
+  providerDocs: string;
   webhookUrl: string;
   phoneNumberId: string;
   displayNumber: string;

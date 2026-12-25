@@ -442,6 +442,8 @@ export interface ProviderContext {
 export interface Provider {
   name: string;
   label: string;
+  /** The address of the API documents of the provider. The page links to it. */
+  docs: string;
   /** A new message id. */
   messageId: (ctx: ProviderContext, hint?: IdHint) => string;
   /** The text that the page shows on a message that did not arrive. */
@@ -481,6 +483,7 @@ export interface GraphRoute {
 export interface MetaProviderOptions {
   name?: string;
   label?: string;
+  docs?: string;
   uploads?: boolean;
   route?: (path: string, ctx: ProviderContext, req: IncomingMessage) => GraphRoute | null;
   authorized?: (req: IncomingMessage) => boolean;
@@ -617,6 +620,7 @@ export interface SandboxState {
   config: {
     provider: string;
     providerLabel: string;
+    providerDocs: string;
     webhookUrl: string;
     phoneNumberId: string;
     displayNumber: string;
