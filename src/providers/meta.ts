@@ -63,7 +63,8 @@ export function messageWire(ctx: ProviderContext, e: InboundEvent): Record<strin
     wire.text = { body: e.text };
   } else if (e.type === "button") {
     wire.type = "interactive";
-    wire.interactive = { type: "button_reply", button_reply: { id: e.button!.id, title: e.button!.title } };
+    const { id, title, description, list } = e.button!;
+    wire.interactive = list ? { type: "list_reply", list_reply: { id, title, ...(description ? { description } : {}) } } : { type: "button_reply", button_reply: { id, title } };
     if (e.button!.contextId) wire.context = { from: cfg.displayNumber, id: e.button!.contextId };
   } else if (MEDIA_TYPES.includes(e.type)) {
     const part: Record<string, unknown> = { mime_type: e.file!.mime, sha256: e.file!.sha256, id: e.file!.id };
@@ -177,6 +178,22 @@ export function metaProvider(options: MetaProviderOptions = {}): MetaProvider {
         const p = it.action?.parameters ?? {};
         if (it.action?.name !== "cta_url" || typeof p.display_text !== "string" || typeof p.url !== "string") return graphError(400, 100, "(#100) Invalid parameter", "A cta_url message needs action.name, parameters.display_text and parameters.url.");
         record.link = { label: p.display_text, url: p.url };
+      } else if (it.type === "list") {
+        const label = it.action?.button;
+        const sections = Array.isArray(it.action?.sections) ? it.action.sections : [];
+        if (typeof label !== "string" || !label) return graphError(400, 100, "(#100) Invalid parameter", "A list message needs action.button, the text of the button that opens the list.");
+        if (sections.length < 1 || sections.length > LIMITS.listSections) return graphError(400, 100, "(#100) Invalid parameter", `A list message has 1 to ${LIMITS.listSections} sections.`);
+        record.list = { button: label };
+        record.buttons = [];
+        for (const s of sections) {
+          if (!Array.isArray(s?.rows) || s.rows.length < 1) return graphError(400, 100, "(#100) Invalid parameter", "Each section of a list needs one row or more.");
+          for (const row of s.rows) {
+            if (typeof row?.id !== "string" || !row.id || typeof row.title !== "string" || !row.title) return graphError(400, 100, "(#100) Invalid parameter", "Each row of a list needs id and title.");
+            if (row.description !== undefined && typeof row.description !== "string") return graphError(400, 100, "(#100) Invalid parameter", "The description of a row is a text.");
+            record.buttons.push({ id: row.id, title: row.title, list: true, ...(row.description ? { description: row.description } : {}), ...(typeof s.title === "string" && s.title ? { section: s.title } : {}) });
+          }
+        }
+        if (record.buttons.length > LIMITS.listRows) return graphError(400, 100, "(#100) Invalid parameter", `A list message has ${LIMITS.listRows} rows at most, in all sections together.`);
       } else {
         return graphError(400, 100, "(#100) Invalid parameter", `wa-cloud-simulator does not support interactive type '${it.type}'.`);
       }

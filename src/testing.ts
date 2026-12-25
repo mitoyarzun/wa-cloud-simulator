@@ -72,7 +72,7 @@ export async function startSandbox(options: StartOptions = {}) {
       /** The last message of the business, or undefined. */
       get last() { return outs().at(-1); },
       send: (text: string, extra: Omit<ContactMessage, "type"> = {}) => sandbox.contactSends(waId, { type: "text", text, ...extra }),
-      /** Taps the reply button with this title on the newest message that has it. */
+      /** Taps the reply button with this title, or picks the row of a list, on the newest message that has it. */
       async tap(title: string) {
         const from = [...outs()].reverse().find((m) => m.buttons?.some((b) => b.title === title));
         if (!from) throw new Error(`${made.name}: no message of the business has the button "${title}".\n${transcript()}`);

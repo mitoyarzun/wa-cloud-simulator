@@ -103,9 +103,9 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "tap_button",
-    title: "Tap a reply button as a contact",
-    description: "The contact taps a reply button of a message of the app. Give the title of the button as the chat shows it. The result has the answer of the app.",
-    inputSchema: schema({ contact, title: { type: "string", description: "The title of the button." }, wait_ms: waitMs }, ["contact", "title"]),
+    title: "Tap a reply button or pick a list row as a contact",
+    description: "The contact taps a reply button of a message of the app, or picks a row of a list message. Give the title of the button or of the row as the chat shows it. The result has the answer of the app.",
+    inputSchema: schema({ contact, title: { type: "string", description: "The title of the button or of the list row." }, wait_ms: waitMs }, ["contact", "title"]),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     run: (wa, a: { contact: string; title: string; wait_ms?: number }) => wa.tap(a.contact, a.title, { waitMs: a.wait_ms }),
   },

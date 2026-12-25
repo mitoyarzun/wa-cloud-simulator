@@ -120,10 +120,10 @@ A large screen with 24 contacts:
 
 - **Contacts.** Add one, or many with random or given names. Each contact has a number and a chat.
   The random names are English or Spanish.
-- **Messages of a contact.** Text, a tap on a reply button, a picture, a video or a file. A button makes a
+- **Messages of a contact.** Text, a tap on a reply button, a pick from a list, a picture, a video or a file. A button makes a
   generated picture, so no file is necessary. "Send as all" sends one text as each contact.
 - **Signed webhooks.** Each webhook has `X-Hub-Signature-256`. The page shows each delivery and its result.
-- **Messages of the business.** Text, reply buttons, a link button, media by link, templates, and
+- **Messages of the business.** Text, reply buttons, a list, a link button, media by link, templates, and
   mark-as-read with the typing indicator. The statuses `sent`, `delivered` and `read` follow.
 - **The 24-hour window.** A message that is not a template fails with `131047` outside the window.
   One button closes the window of a contact.
@@ -208,6 +208,8 @@ test("a guest books a table", async () => {
 });
 ```
 
+`tap` also picks a row of a list message, by the title of the row: `alice.tap("Table for 4")`.
+
 `expectReply` waits for the next message of the business with that text, RegExp or test function. When
 the time is over, the error shows the full chat. A contact also has `sendMedia`, `sendLocation`, `react`,
 `read`, `block`, `closeWindow`, `messages` and `last`. The sandbox object has `advance(hours)`, `faults({...})`,
@@ -215,7 +217,7 @@ the time is over, the error shows the full chat. A contact also has `sendMedia`,
 process: `handler: (request) => app.fetch(request)`.
 
 With `strict: true`, a send request that breaks a documented limit gets error 100 and no message: a text that is too
-long, or two buttons with the same id or title. Without it, the message passes with a warning. `--strict` and
+long, two buttons with the same id or title, or two list rows with the same id. Without it, the message passes with a warning. `--strict` and
 `WACS_STRICT=1` do the same on the command line. Twilio does not have it.
 
 ## The command line
@@ -247,7 +249,7 @@ A contact is a number, a name or a part of a name. `--json` prints each result a
 | `status` | The settings, the clock, the faults and the contacts |
 | `contacts`, `add [name] [--number <n>]`, `remove <contact>` | The contacts |
 | `send <contact> <text>` | The contact writes a text |
-| `tap <contact> <button title>` | The contact taps a reply button |
+| `tap <contact> <button title>` | The contact taps a reply button, or picks the row of a list with this title |
 | `media <contact> [file] [--caption <text>]` | The contact sends a file. No file: a picture of one pixel |
 | `chat <contact> [--last <n>]` | Prints the chat |
 | `expect <contact> <text>` | Waits for a message of your bot with the text. `/text/` is a pattern |
@@ -288,7 +290,7 @@ The page of that sandbox is at the same address as always, so you can watch the 
 | `status` | The webhook address, the Graph API base, the clock, the faults, the contacts |
 | `add_contact` | Adds a contact |
 | `send_message` | The contact writes a text. The result has the answer of your bot |
-| `tap_button` | The contact taps a reply button. The result has the answer |
+| `tap_button` | The contact taps a reply button, or picks a row of a list. The result has the answer |
 | `send_media` | The contact sends a file, or a picture of one pixel. Only a file in the folder where the server started (or in `WACS_MEDIA_ROOT`), and only a picture, video, audio, PDF or text file: a text in a chat can tell an agent to send a private file |
 | `get_chat` | The messages of one chat |
 | `wait_for_message` | Waits for a later message of your bot, such as a reminder |
@@ -416,7 +418,7 @@ The page uses this API. A test can use it too.
 | `POST /api/contacts` `{count}`, `{names: [...]}` or `{contacts: [{name?, waId?}]}` | Many contacts |
 | `DELETE /api/contacts/<number>` | Removes a contact |
 | `POST /api/contacts/<number>/messages` `{type: "text", text}` | The contact sends a text |
-| `POST /api/contacts/<number>/messages` `{type: "button", id, title, contextId}` | The contact taps a button |
+| `POST /api/contacts/<number>/messages` `{type: "button", id, title, contextId}` | The contact taps a button. When `contextId` is a list message, the contact picks the row with this `id` |
 | `POST /api/contacts/<number>/media?kind=&caption=&filename=` with the bytes | The contact sends a file |
 | `POST /api/contacts/<number>/read` | The contact reads the chat |
 | `POST /api/contacts/<number>/close-window` | Closes the 24-hour window |

@@ -52,8 +52,9 @@ Usage: wa-cloud-simulator [options]
                           for example the name of a tunnel. Default: localhost and
                           host.docker.internal only.                     (WACS_ALLOW_HOST)
   --strict                Refuse a send request that breaks a documented limit, with error 100: a text
-                          that is too long, or two buttons with the same id or title. Default: the
-                          message passes with a warning. Not for Twilio. (WACS_STRICT=1)
+                          that is too long, two buttons with the same id or title, or two list
+                          rows with the same id. Default: the message passes with a warning. Not
+                          for Twilio.                                    (WACS_STRICT=1)
   --token <text>          A secret for the control API and the page. Default: none, which is correct
                           when only you can reach the port. Set it on a shared computer and
                           with a forwarded port. Prefer the variable: other users of the
