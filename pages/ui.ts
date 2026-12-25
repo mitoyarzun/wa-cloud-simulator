@@ -580,7 +580,7 @@ function bubble(w: ChatWin, m: ApiMessage, fresh: boolean) {
       if (isVideo) (node as HTMLVideoElement).controls = true;
       else { const img = node as HTMLImageElement; img.alt = "Picture"; img.onload = () => { if (w.stick) w.msgs.scrollTop = w.msgs.scrollHeight; }; }
       b.append(node);
-    } else if (m.type === "audio" && m.dir === "in") {
+    } else if (m.type === "audio") {
       const node = el("audio");
       const address = mediaAddress(m.media.url);
       if (address) node.src = address;
@@ -588,7 +588,10 @@ function bubble(w: ChatWin, m: ApiMessage, fresh: boolean) {
       node.controls = true;
       b.append(node);
       if (m.media.voice) b.append(el("div", "tpl", "Voice note"));
-    } else b.append(el("div", "tpl", `[${m.type}]`));
+    } else {
+      const address = mediaAddress(m.media.url);
+      b.append(address ? linkNode(m.media.filename || `[${m.type}]`, address) : el("div", "tpl", `[${m.type}]`));
+    }
   }
   if (m.location) b.append(el("div", "tpl", "Location"), el("div", "", `${m.location.name ? m.location.name + " · " : ""}${m.location.latitude}, ${m.location.longitude}`));
   if (m.template) {
