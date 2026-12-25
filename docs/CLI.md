@@ -29,7 +29,7 @@ A contact is a number, a name or a part of a name. `--json` prints each result a
 | `status` | The settings, the clock, the faults and the contacts |
 | `contacts`, `add [name] [--number <n>]`, `remove <contact>` | The contacts |
 | `send <contact> <text>` | The contact writes a text |
-| `tap <contact> <button title>` | The contact taps a reply button |
+| `tap <contact> <button title>` | The contact taps a reply button, or picks the row of a list with this title |
 | `media <contact> [file] [--caption <text>]` | The contact sends a file. No file: a picture of one pixel |
 | `chat <contact> [--last <n>]` | Prints the chat |
 | `expect <contact> <text>` | Waits for a message of your bot with the text. `/text/` is a pattern |

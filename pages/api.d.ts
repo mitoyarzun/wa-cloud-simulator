@@ -37,7 +37,8 @@ interface ApiMessage {
   media?: ApiMedia;
   location?: { latitude: number; longitude: number; name?: string; address?: string };
   template?: ApiTemplate;
-  buttons?: { id: string; title: string }[];
+  buttons?: { id: string; title: string; description?: string; section?: string }[];
+  list?: { button: string };
   link?: { label: string; url: string };
   warnings?: { field: string; message: string }[];
   webhook?: { ok: boolean; error?: string; status?: number };

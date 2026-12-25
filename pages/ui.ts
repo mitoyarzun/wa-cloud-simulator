@@ -538,6 +538,33 @@ function ticks(count: number, read: boolean) {
   return svg;
 }
 
+/** The list messages that are open. A change of the status makes a new node, and the list must stay open. */
+const openLists = new Set<string>();
+/** A list message: a button that opens the rows, with the titles of the sections. A click on a row picks it. */
+function listNode(m: ApiMessage, pick: (row: { id: string; title: string }) => void): HTMLElement {
+  const box = el("details", "list");
+  box.open = openLists.has(m.id);
+  box.append(el("summary", "", m.list!.button));
+  let section: string | undefined;
+  for (const row of m.buttons || []) {
+    if (row.section && row.section !== section) box.append(el("div", "sec", row.section));
+    section = row.section;
+    const node = el("button");
+    node.type = "button";
+    node.append(el("span", "", row.title));
+    if (row.description) node.append(el("span", "desc", row.description));
+    node.onclick = () => { box.open = false; openLists.delete(m.id); pick(row); };
+    box.append(node);
+  }
+  // The rows open below the button: move them into the view.
+  box.ontoggle = () => {
+    if (!box.open) { openLists.delete(m.id); return; }
+    openLists.add(m.id);
+    box.scrollIntoView({ block: "nearest" });
+  };
+  return box;
+}
+
 function bubble(w: ChatWin, m: ApiMessage, fresh: boolean) {
   const ghost = m.dir === "out" && m.status === "failed";
   const reaction = m.dir === "out" ? m.reactionIn : m.reactionOut;
@@ -579,10 +606,12 @@ function bubble(w: ChatWin, m: ApiMessage, fresh: boolean) {
   if (m.footer) b.append(el("div", "ft", m.footer));
   if (m.buttons || m.link) {
     const row = el("div", "btns");
-    for (const btn of m.buttons || []) {
+    const tap = (btn: { id: string; title: string }) => { w.stick = true; api("POST", `/api/contacts/${w.id}/messages`, { type: "button", id: btn.id, title: btn.title, contextId: m.id }).catch(fail); };
+    if (m.list) row.append(listNode(m, tap));
+    else for (const btn of m.buttons || []) {
       const node = el("button", "", btn.title);
       node.type = "button";
-      node.onclick = () => { w.stick = true; api("POST", `/api/contacts/${w.id}/messages`, { type: "button", id: btn.id, title: btn.title, contextId: m.id }).catch(fail); };
+      node.onclick = () => tap(btn);
       row.append(node);
     }
     if (m.link) {

@@ -2,6 +2,7 @@
 
 wa-cloud-simulator follows the documents of **Graph API v27.0**. An author read the pages on **15 December 2026**.
 The pages are under `https://developers.facebook.com/documentation/business-messaging/whatsapp`.
+The rows about `list` and `list_reply` were read on **25 December 2026**, in stored copies of the pages from October 2026.
 The rows about uploads and media ids are newer: read on 25 December 2026, from stored copies of the media and image pages
 of October 2026 and a copy of the error page with no date.
 
@@ -21,7 +22,11 @@ No row is compared with a capture from the real API. Test with a real number bef
 | type `interactive`, `button`: 1 to 3 buttons, title 20, id 256, body 1024, footer 60 | Yes | Official |
 | interactive header text of 60 characters | Lint warning | Official for `cta_url`, old page for buttons |
 | type `interactive`, `cta_url`: `display_text` 20 | Yes | Official |
-| type `interactive`, `list`, `flow` and others | No | |
+| type `interactive`, `list`: 1 to 10 sections, 1 to 10 rows in all sections together, row `id` and `title`, optional `description` | Yes. A different number, or a missing part, gets error 100 | Official |
+| `list` lengths: body 4096, footer 60, header text 60, `action.button` 20, section title 24, row id 200, row title 24, row description 72 | Lint warning, and error 100 with `--strict` | Official. An older page gives 1024 for the body |
+| `list`: a header that is not a text, two rows with the same id | Lint warning, and error 100 with `--strict` | Official: "Supports `text` header type only" and "Unique row identifier" |
+| `list`: a section with no title | Lint warning. Error 100 with `--strict` when the list has more than one section | The pages do not agree: one always needs it, the API reference only with more than one section |
+| type `interactive`, `flow` and others | No | |
 | type `image`, `video`, `audio`, `document` by `link`, caption 1024 | Yes, with no check of the file | Official |
 | type `image`, `video`, `audio`, `document` by `id`: the id of an upload, or of a received message | Yes | Official |
 | A media id that does not exist or is too old: error 131009 as the answer | Yes | The code and its text are official. That Meta gives this code here is a guess |
@@ -51,6 +56,7 @@ No row is compared with a capture from the real API. Test with a real number bef
 | Only the status 200 is a success | Yes | Official |
 | `messages`: `text` | Yes | Official |
 | `messages`: `interactive` with `button_reply` and `context` | Yes | Official |
+| `messages`: `interactive` with `list_reply` (`id`, `title`, `description`) and `context` | Yes | Official. A row with no description gives no `description` field: a guess |
 | `messages`: `image`, `video`, `audio` (with `voice`), `document` | Yes, with no `url` field | Official |
 | `messages`: `reaction`. A removed reaction has no `emoji` | Yes | Official |
 | `messages`: `location` | Yes | Official |
@@ -84,7 +90,7 @@ No row is compared with a capture from the real API. Test with a real number bef
 | A message to a number with no chat makes a contact with that number | A choice of the sandbox |
 | A `to` with less than 7 or more than 15 digits: error 100 as the answer | Not in the documents. The code is a guess |
 | The lint warns of a field that the documents do not name | Meta: error 100 for "unsupported or misspelled parameters". No page says when |
-| `--strict`: error 100 for a length over its limit and for two buttons with the same id or title | The limits are official. Error 100 has the note "Ensure your parameter is under any length restriction". The exact code and text of each case are a guess |
+| `--strict`: error 100 for a length over its limit, for two buttons with the same id or title, and for the `list` rules above | The limits are official. Error 100 has the note "Ensure your parameter is under any length restriction". The exact code and text of each case are a guess |
 | The lint warns of two buttons with the same id or title | Official: "must be unique". The error of Meta is not in the documents |
 
 ## Not modeled, and not checked
@@ -177,6 +183,9 @@ Sources: `docs.360dialog.com` (Messaging API and its OpenAPI file, version 1.57.
 | The sandbox host of 360dialog (`/v1/messages`, status 201, a smaller webhook) | No | |
 | Retries of a webhook, the limit of 5 seconds | No. The faults of the sandbox apply | The documents give 7 days in one page and 24 hours in a different one |
 
+List messages use the code of `meta`: the same request, checks, limits and `list_reply` webhook. The documents of
+360dialog show the same request body. They do not show the `list_reply` webhook.
+
 ### Kapso (`--provider kapso`, or `kapso-meta` for webhooks in the Meta format)
 
 Sources: `docs.kapso.ai` (the OpenAPI files of the WhatsApp API and of the Platform API, the webhook pages), the
@@ -205,3 +214,7 @@ official SDK `@kapso/whatsapp-cloud-api`, and the Kapso adapter of chat-sdk.
 An author ran the SDK `@kapso/whatsapp-cloud-api` 0.4.0 against the sandbox on 17 December 2026, for the two
 kinds of webhook: `messages.sendText`, `sendInteractiveButtons`, `markRead`, `media.get`, the 422 error as a
 `GraphApiError`, `verifyKapsoWebhookSignature` on each webhook and `normalizeWebhook` on the Meta payload. All passed.
+
+List messages use the code of `meta`: the same request, checks and limits, and the same `message.interactive` with
+`list_reply`. The documents of Kapso show the same request body. In a webhook of the kind `kapso`,
+`message.kapso.content` is the title of the row: a guess, as for a button.

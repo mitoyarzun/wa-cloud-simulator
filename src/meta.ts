@@ -17,6 +17,17 @@ export const LIMITS = {
   buttonId: 256,
   buttons: 3,
   ctaDisplayText: 20,
+  /** The body of a list message. It is longer than the body of a button message. */
+  listBody: 4096,
+  /** The text of the button that opens a list. */
+  listButton: 20,
+  listSections: 10,
+  /** The rows of all sections together. */
+  listRows: 10,
+  listSectionTitle: 24,
+  listRowId: 200,
+  listRowTitle: 24,
+  listRowDescription: 72,
   caption: 1024,
   filename: 240,
   callbackData: 512,

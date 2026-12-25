@@ -7,6 +7,14 @@ in `package.json` has no section, so add the section in the same commit as the n
 
 ### New
 
+- List messages: `interactive` messages of the type `list`. The page shows the button, the sections and the rows. A
+  contact picks a row, and the app gets a signed webhook with `interactive.list_reply` and `context`. This is for
+  `meta`, `360dialog`, `kapso` and `kapso-meta`.
+- `tap` in the test library, the client and the command line, and `tap_button` of the MCP server, pick a row of a list
+  by its title. A contact on autopilot picks a row as it taps a button.
+- The lint warns of a list that breaks a documented limit, and `--strict` refuses it with error 100.
+- `chat --json` and `get_chat` have a `list` field with the button, the rows, their descriptions and their sections. A
+  replay compares it.
 - `POST /<phone id>/media`: the bot uploads a file and gets a media id, with the file types and the size limits of
   the Meta documents. The id works in an `image`, `video`, `audio` or `document` message, and in `GET /<media id>`
   with its download. It stays valid for 30 days. This is for the provider `meta` only.
