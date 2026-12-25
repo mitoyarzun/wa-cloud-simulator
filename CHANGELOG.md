@@ -3,6 +3,12 @@
 Each version of the package has a section here, with the newest version first. A test fails when the version
 in `package.json` has no section, so add the section in the same commit as the new version number.
 
+## Unreleased
+
+### Changed
+
+- The README is short now. Its reference parts are pages in `docs`, and the rules for patches are in `CONTRIBUTING.md`.
+
 ## 0.4.0 (2026-12-24)
 
 ### New
