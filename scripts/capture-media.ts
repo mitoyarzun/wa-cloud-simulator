@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Makes the pictures and the video of README.md in docs/media.
+// Makes the pictures and the video of README.md and docs/PAGE.md in docs/media.
 // It is not part of the package, and it is the only file that needs Playwright and ffmpeg.
 //
 // CAUTION: this script resets the sandbox that it uses. Start a separate sandbox for it:
