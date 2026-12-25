@@ -5,7 +5,13 @@ in `package.json` has no section, so add the section in the same commit as the n
 
 ## Unreleased
 
+### New
+
 - In the page, the name of the provider in the top bar opens the API documents of that provider.
+
+### Changed
+
+- The README is short now. Its reference parts are pages in `docs`, and the rules for patches are in `CONTRIBUTING.md`.
 
 ## 0.4.0 (2026-12-24)
 
