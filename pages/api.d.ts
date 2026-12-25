@@ -4,10 +4,12 @@
 type ApiCategory = "marketing" | "utility" | "authentication" | "service";
 
 interface ApiMedia {
-  id: string;
+  id?: string;
   mime: string;
   url: string;
   voice?: true;
+  /** For a document of the business. */
+  filename?: string;
 }
 
 interface ApiTemplate {

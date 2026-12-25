@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseMultipart } from "../src/multipart.js";
 import { ROOT } from "../src/root.js";
 import { NAME_SETS, createSandbox } from "../src/sandbox.js";
 import { SESSION_FORMAT } from "../src/session.js";
@@ -422,4 +423,128 @@ test("a replay step with no contact, and businessSends on a different provider, 
   const twilio = await start({ provider: "twilio" });
   assert.throws(() => twilio.sandbox.businessSends("1", { to: "1", type: "text", text: { body: "x" } }), /businessSends has the format of Meta, and the provider Twilio/);
   await twilio.stop();
+});
+
+/** An upload form as a bot makes it. A value of null leaves the field out. */
+function uploadForm(bytes: Uint8Array<ArrayBuffer> | string, mime: string, fields: Record<string, string | null> = {}, partMime = mime) {
+  const form = new FormData();
+  for (const [name, value] of Object.entries({ messaging_product: "whatsapp", type: mime, ...fields })) if (value !== null) form.append(name, value);
+  form.append("file", new Blob([bytes], { type: partMime }), "file.bin");
+  return form;
+}
+const postMedia = (base: string, body: FormData | string, { headers = {}, phone = PHONE }: { headers?: Record<string, string>; phone?: string } = {}) =>
+  fetch(`${base}/v25.0/${phone}/media`, { method: "POST", headers: { authorization: "Bearer t", ...headers }, body });
+
+test("a bot uploads a file, sends it by id, and downloads it", async () => {
+  const t = await start();
+  t.sandbox.addContact({ waId: "14155550101" });
+  await t.sandbox.contactSends("14155550101", { type: "text", text: "hi" });
+  // Bytes that are not text, with a new line and two dashes: the form reader must not change them.
+  const bytes = Buffer.from([0x89, 0x50, 0, 0xff, 13, 10, 45, 45, 13, 10]);
+  for (const [type, mime, extra] of [["image", "image/png", { caption: "cake" }], ["video", "video/mp4", {}], ["audio", "audio/ogg", {}], ["document", "application/pdf", { filename: "menu.pdf" }]] as const) {
+    const res = await postMedia(t.base, uploadForm(bytes, mime));
+    assert.equal(res.status, 200, mime);
+    const answer = (await res.json()) as Json;
+    assert.deepEqual(Object.keys(answer), ["id"]);
+    const sent = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type, [type]: { id: answer.id, ...extra } });
+    assert.equal(sent.status, 200, type);
+    const record = t.sandbox.contact("14155550101")!.messages.at(-1)!;
+    assert.deepEqual(record.media, { id: answer.id, mime, url: `/media/${answer.id}`, ...("filename" in extra ? extra : {}) });
+    assert.equal(record.warnings, undefined);
+    // The address of the page, with no token.
+    assert.deepEqual(Buffer.from(await (await fetch(`${t.base}${record.media!.url}`)).arrayBuffer()), bytes);
+
+    const info = (await (await t.graph(answer.id)).json()) as Json;
+    assert.deepEqual([info.mime_type, info.file_size, info.id], [mime, bytes.length, answer.id]);
+    assert.equal((await fetch(info.url)).status, 401);
+    const down = await fetch(info.url, { headers: { authorization: "Bearer t" } });
+    assert.equal(down.headers.get("content-type"), mime);
+    assert.deepEqual(Buffer.from(await down.arrayBuffer()), bytes);
+  }
+  assert.equal(t.sandbox.snapshot().contacts[0].counts.media, 4);
+  await t.stop();
+});
+
+test("the address of an upload is valid for 5 minutes, and its id for 30 days, also after a restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wacs-upload-"));
+  const options = { dataFile: join(dir, "state.json"), autosave: true };
+  const first = await start(options);
+  const { id } = (await (await postMedia(first.base, uploadForm("x", "image/png"))).json()) as Json;
+  const info = (await (await first.graph(id)).json()) as Json;
+  first.advance(301_000);
+  assert.equal((await fetch(info.url, { headers: { authorization: "Bearer t" } })).status, 404);
+  await first.stop();
+
+  const t = await start(options);
+  const send = () => t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "image", image: { id } });
+  t.advance(29 * 86_400_000);
+  assert.equal((await t.graph(id)).status, 200);
+  assert.equal((await send()).status, 200);
+  t.advance(2 * 86_400_000);
+  assert.equal((await t.graph(id)).status, 400);
+  const old = await send();
+  assert.equal(old.status, 400);
+  assert.equal(((await old.json()) as Json).error.code, 131009);
+  await t.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a wrong upload gets an error of the Graph API, and no media id", async () => {
+  const t = await start();
+  const refused = async (res: Response, pattern: RegExp, code = 100, status = 400) => {
+    const { error } = (await res.json()) as Json;
+    assert.deepEqual([res.status, error.code], [status, code], String(pattern));
+    assert.match(`${error.message} ${error.error_data?.details ?? ""}`, pattern);
+  };
+  await refused(await postMedia(t.base, uploadForm("x", "image/png"), { headers: { authorization: "" } }), /access token/, 190, 401);
+  await refused(await postMedia(t.base, uploadForm("x", "image/png"), { phone: "999" }), /'999' does not exist/);
+  await refused(await postMedia(t.base, "{}", { headers: { "content-type": "application/json" } }), /multipart/);
+  await refused(await postMedia(t.base, "--b\r\nContent-Dispo", { headers: { "content-type": "multipart/form-data; boundary=b" } }), /multipart/);
+  await refused(await postMedia(t.base, uploadForm("x", "image/png", { messaging_product: null })), /messaging_product is required/);
+  await refused(await postMedia(t.base, uploadForm("x", "image/png", { type: null })), /type is required/);
+  const noFile = uploadForm("x", "image/png");
+  noFile.delete("file");
+  await refused(await postMedia(t.base, noFile), /file is required/);
+  noFile.append("file", "@/tmp/a.png");
+  await refused(await postMedia(t.base, noFile), /file is a text/);
+  await refused(await postMedia(t.base, uploadForm("", "image/png")), /empty/);
+  await refused(await postMedia(t.base, uploadForm("x", "image/png", {}, "image/jpeg")), /content type of the file part is 'image\/jpeg'/);
+  // The kinds that can run a script are not in the list of Meta.
+  for (const mime of ["text/html", "image/svg+xml", "application/xhtml+xml", "constructor"]) await refused(await postMedia(t.base, uploadForm("<script>", mime)), /supported types/);
+  const limit = 5 * 1024 * 1024;
+  await refused(await postMedia(t.base, uploadForm(new Uint8Array(limit + 1), "image/png")), /The limit for image files/);
+  assert.equal((await postMedia(t.base, uploadForm(new Uint8Array(limit), "image/png"))).status, 200);
+  // More than the limit of each kind: the answer still arrives.
+  await refused(await postMedia(t.base, uploadForm(new Uint8Array(102 * 1024 * 1024), "application/pdf")), /too large/);
+  await t.stop();
+});
+
+test("a message with a wrong media id is refused, and a file of a different kind gets a warning", async () => {
+  const t = await start();
+  t.sandbox.addContact({ waId: "14155550101" });
+  const send = (type: string, id: string) => t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type, [type]: { id } });
+  const res = await send("image", "123");
+  assert.deepEqual([res.status, ((await res.json()) as Json).error.code], [400, 131009]);
+  assert.equal(t.sandbox.contact("14155550101")!.messages.length, 0);
+  const { id } = (await (await postMedia(t.base, uploadForm("%PDF", "application/pdf"))).json()) as Json;
+  assert.equal((await send("image", id)).status, 200);
+  assert.deepEqual(t.sandbox.contact("14155550101")!.messages.at(-1)!.warnings!.map((w) => w.field), ["image.id"]);
+  await t.stop();
+});
+
+test("an uploaded text file is a download with no rights in the page", async () => {
+  const t = await start();
+  const { id } = (await (await postMedia(t.base, uploadForm("<script>alert(1)</script>", "text/plain"))).json()) as Json;
+  const res = await fetch(`${t.base}/media/${id}`);
+  assert.deepEqual(["x-content-type-options", "content-security-policy", "content-disposition"].map((h) => res.headers.get(h)), ["nosniff", "sandbox; default-src 'none'", "attachment"]);
+  await t.stop();
+});
+
+test("the form reader accepts the forms of different HTTP clients", () => {
+  // Names with no quotes and a boundary in quotes, as .NET sends them, and a file name in the form of RFC 5987.
+  const body = Buffer.from("preamble\r\n--a b\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Disposition: form-data; name=type\r\n\r\nimage/png\r\n--a b\r\ncontent-disposition: form-data; name=file; filename=x.png; filename*=utf-8''%C3%B1.png\r\n\r\n\r\n--a b--\r\n");
+  const parts = parseMultipart('multipart/form-data; charset=utf-8; boundary="a b"', body)!;
+  assert.deepEqual(parts.map((p) => [p.name, p.isFile, p.mime, p.bytes.toString()]), [["type", false, "text/plain", "image/png"], ["file", true, "", ""]]);
+  assert.equal(parseMultipart("multipart/form-data", body), null);
+  assert.equal(parseMultipart("multipart/form-data; boundary=other", body), null);
 });

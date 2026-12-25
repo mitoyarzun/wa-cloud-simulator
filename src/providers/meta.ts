@@ -7,9 +7,10 @@
 import { createHmac, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 
-import { LIMITS, REQUEST_ERRORS, UNSUPPORTED, statusError } from "../meta.js";
+import { BAD_MEDIA_ID, LIMITS, REQUEST_ERRORS, UNSUPPORTED, UPLOAD_MAX_BODY, UPLOAD_TYPES, statusError } from "../meta.js";
 import { check } from "../lint.js";
-import type { Contact, GraphReply, InboundEvent, Json, MessageKind, MetaProvider, MetaProviderOptions, ProviderContext, StatusInput } from "../types.js";
+import { parseMultipart } from "../multipart.js";
+import type { Contact, GraphReply, InboundEvent, Json, MediaFile, MessageKind, MetaProvider, MetaProviderOptions, ProviderContext, StatusInput } from "../types.js";
 
 /** The Graph error envelope. */
 export function graphError(status: number, code: number, message: string, details?: string): GraphReply {
@@ -28,6 +29,40 @@ export function graphError(status: number, code: number, message: string, detail
 }
 
 const MEDIA_TYPES = ["image", "video", "audio", "document"];
+
+/** The file of a media id, or undefined when the id does not exist or is too old. */
+function liveMedia(ctx: ProviderContext, id: string): MediaFile | undefined {
+  const file = ctx.getMedia(id);
+  const days = file?.uploaded ? LIMITS.uploadMediaDays : LIMITS.inboundMediaDays;
+  return file && ctx.now() - file.at <= days * 86_400_000 ? file : undefined;
+}
+
+/** One upload of the app: `POST /<phone number id>/media`, a form with `messaging_product`, `type` and `file`. */
+async function upload(ctx: ProviderContext, req: IncomingMessage, phoneNumberId: string): Promise<GraphReply> {
+  const bad = (details: string) => graphError(400, 100, "(#100) Invalid parameter", details);
+  const tooLarge = Number(req.headers["content-length"]) > UPLOAD_MAX_BODY;
+  // Read the request to its end before each answer: a client that still sends does not see the answer.
+  if (tooLarge) for await (const _ of req);
+  const body = tooLarge ? null : await ctx.readBody(req, UPLOAD_MAX_BODY);
+  if (phoneNumberId !== ctx.cfg.phoneNumberId) return graphError(400, 100, `Unsupported post request. Object with ID '${phoneNumberId}' does not exist.`);
+  if (!body) return bad("The file is too large. The limit for a document is 100 MB, and the other kinds have a lower one.");
+  const parts = parseMultipart(req.headers["content-type"], body);
+  if (!parts) return bad("The request body is not a correct multipart/form-data form.");
+  const field = (name: string) => parts.find((p) => p.name === name);
+  if (field("messaging_product")?.bytes.toString("utf8") !== "whatsapp") return graphError(400, 100, "(#100) The parameter messaging_product is required.");
+  const file = field("file");
+  if (!file) return graphError(400, 100, "(#100) The parameter file is required.");
+  if (!file.isFile) return bad("file is a text, not a file. Send the bytes of the file, with a file name.");
+  const mime = (field("type")?.bytes.toString("utf8") ?? "").split(";")[0].trim().toLowerCase();
+  if (!mime) return graphError(400, 100, "(#100) The parameter type is required.");
+  if (!Object.hasOwn(UPLOAD_TYPES, mime)) return bad(`type is '${mime}'. The supported types are: ${Object.keys(UPLOAD_TYPES).join(", ")}.`);
+  if (file.mime !== mime && Object.hasOwn(UPLOAD_TYPES, file.mime)) return bad(`type is '${mime}', but the content type of the file part is '${file.mime}'.`);
+  if (file.bytes.length === 0) return bad("The file is empty.");
+  const { kind, maxBytes } = UPLOAD_TYPES[mime];
+  if (file.bytes.length > maxBytes) return bad(`The file has ${file.bytes.length} bytes. The limit for ${kind} files of the type ${mime} is ${maxBytes}.`);
+  // A copy: the part is a view that keeps the full request in memory.
+  return { status: 200, json: { id: ctx.addMedia(Buffer.from(file.bytes), mime, true).id } };
+}
 
 /** The outer part of a webhook in the Meta format. */
 export function envelope(ctx: ProviderContext, value: Record<string, unknown>) {
@@ -98,6 +133,8 @@ export function statusWire(ctx: ProviderContext, { record, contact, status, reas
 /**
  * `options`:
  * - name, label: the key and the name of the provider.
+ * - uploads: true when the app can upload a file with `POST /<phone number id>/media`. A message with a media id
+ *   that does not exist is then an error. With no upload here, the app can have the id from a different place.
  * - route(path, ctx): the parts of a request path of this provider, `{ version, parts }`, or null when the path
  *   is not of this provider. `parts` is the path after the version, for example ["<phone number id>", "messages"].
  * - authorized(req): true when the request has the key of the app in the form of this provider.
@@ -185,6 +222,15 @@ export function metaProvider(options: MetaProviderOptions = {}): MetaProvider {
       const part = body[type] ?? {};
       if (typeof part.link !== "string" && typeof part.id !== "string") return graphError(400, 100, "(#100) Invalid parameter", `${type}.link or ${type}.id is required.`);
       record.media = { url: part.link ?? `/media/${part.id}`, mime: type };
+      if (typeof part.link !== "string") {
+        const file = liveMedia(ctx, part.id);
+        if (!file && options.uploads) return graphError(BAD_MEDIA_ID.status, BAD_MEDIA_ID.code, BAD_MEDIA_ID.message, `${type}.id: '${part.id}' is not a media id of this sandbox, or it is too old. Upload the file with POST /<phone number id>/media.`);
+        if (file) {
+          record.media = { id: file.id, url: `/media/${file.id}`, mime: file.mime };
+          if (UPLOAD_TYPES[file.mime]?.kind !== type) warnings.push({ field: `${type}.id`, message: `The file has the type ${file.mime}, which is not in the documents for this kind of message. Meta can fail the message with error 131053.` });
+        }
+      }
+      if (type === "document" && typeof part.filename === "string" && part.filename) record.media.filename = part.filename;
       if (part.caption) record.text = String(part.caption);
     } else if (type === "template") {
       kind = "template";
@@ -281,15 +327,14 @@ export function metaProvider(options: MetaProviderOptions = {}): MetaProvider {
         }
         return reply(send(ctx, parts[0], body, version));
       }
+      if (options.uploads && method === "POST" && parts.length === 2 && parts[1] === "media") return reply(await upload(ctx, req, parts[0]));
       if (parts.length === 2 && parts[1] === "subscribed_apps") {
         if (method === "GET") return reply({ status: 200, json: { data: [{ whatsapp_business_api_data: { id: "300000000000001", name: "wa-cloud-simulator", link: "http://localhost/" } }] } });
         if (method === "POST") return reply({ status: 200, json: { success: true } });
       }
       if (method === "GET" && parts.length === 1 && /^\d+$/.test(parts[0])) {
-        const file = ctx.getMedia(parts[0]);
-        if (!file || ctx.now() - file.at > LIMITS.inboundMediaDays * 86_400_000) {
-          return reply(graphError(400, 100, `Unsupported get request. Object with ID '${parts[0]}' does not exist.`));
-        }
+        const file = liveMedia(ctx, parts[0]);
+        if (!file) return reply(graphError(400, 100, `Unsupported get request. Object with ID '${parts[0]}' does not exist.`));
         const until = ctx.now() + LIMITS.mediaUrlSeconds * 1000;
         const address = options.mediaFields?.(ctx, req, file, until) ?? { url: `http://${req.headers.host}/media/${file.id}?until=${until}` };
         return reply({ status: 200, json: { mime_type: file.mime, sha256: file.sha256, file_size: file.bytes.length, id: file.id, messaging_product: "whatsapp", ...address } });
