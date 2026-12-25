@@ -218,6 +218,7 @@ export function metaProvider(options: MetaProviderOptions = {}): MetaProvider {
   return {
     name: options.name ?? "meta",
     label: options.label ?? "Meta Cloud API",
+    docs: options.docs ?? "https://developers.facebook.com/documentation/business-messaging/whatsapp/about-the-platform",
     send,
 
     /** A new message id. */

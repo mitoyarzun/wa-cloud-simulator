@@ -3,6 +3,10 @@
 Each version of the package has a section here, with the newest version first. A test fails when the version
 in `package.json` has no section, so add the section in the same commit as the new version number.
 
+## Unreleased
+
+- In the page, the name of the provider in the top bar opens the API documents of that provider.
+
 ## 0.4.0 (2026-12-24)
 
 ### New

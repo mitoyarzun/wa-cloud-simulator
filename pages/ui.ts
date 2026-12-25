@@ -210,9 +210,13 @@ function sync() {
   $("target").append("Webhooks to ", el("b", "", c.webhookUrl), c.signed ? "" : " (not signed)");
   $("target").title = `Webhooks go to ${c.webhookUrl}${c.signed ? ", signed" : ", not signed"}`;
   const other = state!.versions.filter((v) => v !== c.graphVersion);
-  $("api").textContent = c.provider === "meta" ? `API ${c.graphVersion}` : c.providerLabel;
-  if (other.length) $("api").append(el("span", "bad", ` · your app: ${other.join(", ")}`));
-  $("api").title = `The rules of this sandbox are from the documents of Graph API ${c.graphVersion}, read on ${c.checked}.${other.length ? ` Your app sends requests with ${other.join(", ")}. A limit or a field can be different in that version.` : ""}`;
+  // The name of the provider opens its API documents.
+  const api = $<HTMLAnchorElement>("api");
+  api.textContent = c.provider === "meta" ? `API ${c.graphVersion}` : c.providerLabel;
+  const docs = linkAddress(c.providerDocs);
+  if (docs) api.href = docs;
+  if (other.length) api.append(el("span", "bad", ` · your app: ${other.join(", ")}`));
+  api.title = `The sandbox stands in for ${c.providerLabel}. Click to open the API documents of the provider. The rules of this sandbox are from the documents of Graph API ${c.graphVersion}, read on ${c.checked}.${other.length ? ` Your app sends requests with ${other.join(", ")}. A limit or a field can be different in that version.` : ""}`;
   const sent = t.text + t.interactive + t.template + t.media + (t.other || 0);
   $("totals").textContent = "";
   $("totals").append("Sent ", el("b", "", String(sent)));
