@@ -74,6 +74,7 @@ export function kapsoProvider(kind: "kapso" | "meta" = "kapso"): MetaProvider {
   const provider = metaProvider({
     name: kind === "meta" ? "kapso-meta" : "kapso",
     label: kind === "meta" ? "Kapso (Meta webhooks)" : "Kapso",
+    docs: "https://docs.kapso.ai/docs/introduction",
     // The path of today and the older one. Kapso accepts each Graph version in the path.
     route(path) {
       const found = /^\/(?:meta\/whatsapp|api\/meta)\/(v\d+\.\d+)\/(.+)$/.exec(path);

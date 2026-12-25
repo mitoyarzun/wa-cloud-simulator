@@ -19,6 +19,7 @@ export function dialog360Provider(): MetaProvider {
   return metaProvider({
     name: "360dialog",
     label: "360dialog",
+    docs: "https://docs.360dialog.com/docs/messaging/overview",
     // The paths have no version and no phone number id: the key selects the number.
     route(path, ctx, req) {
       if (path === "/messages") return { version: null, parts: [ctx.cfg.phoneNumberId, "messages"] };

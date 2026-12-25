@@ -55,6 +55,15 @@ async function start(t: TestContext, options: StartOptions & { answer?: (hook: H
 }
 const hex = (raw: string, secret: string = "s3cret") => createHmac("sha256", secret).update(raw).digest("hex");
 
+test("each provider has a name and the address of its API documents for the page", async (t) => {
+  for (const [provider, label, docs] of [["meta", "Meta Cloud API", /^https:\/\/developers\.facebook\.com\//], ["twilio", "Twilio", /^https:\/\/www\.twilio\.com\/docs\//], ["360dialog", "360dialog", /^https:\/\/docs\.360dialog\.com\//], ["kapso", "Kapso", /^https:\/\/docs\.kapso\.ai\//], ["kapso-meta", "Kapso (Meta webhooks)", /^https:\/\/docs\.kapso\.ai\//]] as const) {
+    const { wa } = await start(t, { provider });
+    const { config } = wa.sandbox.snapshot();
+    assert.equal(config.providerLabel, label);
+    assert.match(config.providerDocs, docs);
+  }
+});
+
 test("an unknown provider is an error that lists the providers", async () => {
   await assert.rejects(startSandbox({ provider: "nope" }), /Unknown provider "nope". Use one of: meta, /);
 });
