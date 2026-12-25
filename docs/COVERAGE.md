@@ -2,6 +2,8 @@
 
 wa-cloud-simulator follows the documents of **Graph API v27.0**. An author read the pages on **15 December 2026**.
 The pages are under `https://developers.facebook.com/documentation/business-messaging/whatsapp`.
+The rows about uploads and media ids are newer: read on 25 December 2026, from stored copies of the media and image pages
+of October 2026 and a copy of the error page with no date.
 
 "Source" tells how sure each row is:
 
@@ -20,7 +22,10 @@ No row is compared with a capture from the real API. Test with a real number bef
 | interactive header text of 60 characters | Lint warning | Official for `cta_url`, old page for buttons |
 | type `interactive`, `cta_url`: `display_text` 20 | Yes | Official |
 | type `interactive`, `list`, `flow` and others | No | |
-| type `image`, `video`, `audio`, `document` by `link` or `id`, caption 1024 | Yes, with no check of the file | Official |
+| type `image`, `video`, `audio`, `document` by `link`, caption 1024 | Yes, with no check of the file | Official |
+| type `image`, `video`, `audio`, `document` by `id`: the id of an upload, or of a received message | Yes | Official |
+| A media id that does not exist or is too old: error 131009 as the answer | Yes | The code and its text are official. That Meta gives this code here is a guess |
+| A file of a type that is not for this kind of message | Lint warning. Meta can send a `failed` status with 131053 | Code official. The sandbox does not send that status |
 | type `template` (name, language, components) | Yes, with no check against a template | Official |
 | type `location` | Yes | Official |
 | type `reaction`. Only the `sent` status follows | Yes | Official |
@@ -31,7 +36,11 @@ No row is compared with a capture from the real API. Test with a real number bef
 | The media address is valid for 5 minutes, then 404 | Yes | Official |
 | The media id of a received message is valid for 7 days | Yes | Official |
 | `recipient` with a business-scoped user id in place of `to` | No | Official |
-| `POST /<phone id>/media` (upload by the business) | No | |
+| `POST /<phone id>/media`: a multipart form with `messaging_product`, `type` and `file`. The answer is `{"id"}` | Yes | Official. One reference page does not name `type`; the media page says that it is required |
+| Upload types and limits: audio (AAC, AMR, MP3, M4A, OGG) 16 MB, documents (TXT, PDF, Word, Excel, PowerPoint) 100 MB, images (JPEG, PNG) 5 MB, video (3GP, MP4) 16 MB, stickers (WebP) 500 KB | Yes. The sandbox does not read the file, so it does not check the codec, the color mode, or the 100 KB of a static sticker | Official. That 1 MB is 1024 x 1024 bytes is a guess |
+| A wrong upload: status 400 and error 100 | Yes | Not in the documents. The code and the text are a guess |
+| The media id of an upload is valid for 30 days | Yes | Official |
+| `DELETE /<media id>`, and `phone_number_id` on `GET /<media id>` | No | Official |
 | `GET` and `POST /<account id>/subscribed_apps` | A fixed answer | Not checked |
 
 ## Webhooks to the app
