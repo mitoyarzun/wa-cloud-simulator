@@ -123,7 +123,8 @@ A large screen with 24 contacts:
 - **Messages of a contact.** Text, a tap on a reply button, a picture, a video or a file. A button makes a
   generated picture, so no file is necessary. "Send as all" sends one text as each contact.
 - **Signed webhooks.** Each webhook has `X-Hub-Signature-256`. The page shows each delivery and its result.
-- **Messages of the business.** Text, reply buttons, a link button, media by link, templates, and
+- **Messages of the business.** Text, reply buttons, a link button, media by link or by an uploaded
+  file (`POST /<phone id>/media`, for the provider `meta`), templates, and
   mark-as-read with the typing indicator. The statuses `sent`, `delivered` and `read` follow.
 - **The 24-hour window.** A message that is not a template fails with `131047` outside the window.
   One button closes the window of a contact.
