@@ -23,7 +23,8 @@ export const CLIENT_HELP = `Commands for a sandbox that runs. Each one takes --u
   remove <contact>               Remove a contact.
   send <contact> <text>          Write to the app as the contact, then print the answer of the app.
                                  Code 1 when the webhook failed and no answer came. The same for tap and media.
-  tap <contact> <button title>   Tap a reply button, then print the answer of the app.
+  tap <contact> <button title>   Tap a reply button, or pick the row of a list with this title, then print
+                                 the answer of the app.
   media <contact> [file] [--caption <text>]
                                  Send a file as the contact. No file: a picture of one pixel.
   chat <contact> [--last <n>]    Print the chat.

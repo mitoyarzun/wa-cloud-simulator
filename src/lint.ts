@@ -12,8 +12,9 @@ const URL_IN_TEXT = /https?:\/\/\S+/i;
 export const lint = (body: Json): Warning[] => check(body).warnings;
 
 /**
- * The warnings for `body`, and `broken`: those of them that break a rule of the documents, which are a length
- * over its limit and two buttons with the same id or title. The option `strict` refuses such a request.
+ * The warnings for `body`, and `broken`: those of them that break a rule of the documents: a length over its
+ * limit, two buttons with the same id or title, and in a list two rows with the same id, a header that is not a
+ * text, or a section with no title next to other sections. The option `strict` refuses such a request.
  */
 export function check(body: Json): { warnings: Warning[]; broken: Warning[] } {
   const warnings: Warning[] = [], broken: Warning[] = [];
@@ -36,7 +37,8 @@ export function check(body: Json): { warnings: Warning[]; broken: Warning[] } {
   if (type === "interactive" && body.interactive) {
     const it = body.interactive;
     const text = String(it.body?.text ?? "");
-    if (text.length > LIMITS.interactiveBody) breaks("interactive.body.text", `${text.length} characters. The limit is ${LIMITS.interactiveBody}.`);
+    const bodyLimit = it.type === "list" ? LIMITS.listBody : LIMITS.interactiveBody;
+    if (text.length > bodyLimit) breaks("interactive.body.text", `${text.length} characters. The limit is ${bodyLimit}.`);
     const footer = it.footer?.text;
     if (typeof footer === "string" && footer.length > LIMITS.interactiveFooter) breaks("interactive.footer.text", `${footer.length} characters. The limit is ${LIMITS.interactiveFooter}.`);
     if (it.header?.type === "text" && String(it.header.text ?? "").length > LIMITS.interactiveHeaderText) breaks("interactive.header.text", `${String(it.header.text).length} characters. The limit is ${LIMITS.interactiveHeaderText}.`);
@@ -50,6 +52,28 @@ export function check(body: Json): { warnings: Warning[]; broken: Warning[] } {
         if (id !== id.trim()) warn("interactive.action.buttons", `The id "${id}" starts or ends with a space.`);
         ids.add(id);
         titles.add(title);
+      }
+    }
+    if (it.type === "list") {
+      if (it.header && it.header.type !== "text") breaks("interactive.header", "A list message has only a header of the type text.");
+      const label = String(it.action?.button ?? "");
+      if (label.length > LIMITS.listButton) breaks("interactive.action.button", `${label.length} characters. The limit is ${LIMITS.listButton}.`);
+      const sections: Json[] = Array.isArray(it.action?.sections) ? it.action.sections : [];
+      const ids = new Set();
+      for (const s of sections) {
+        const name = String(s?.title ?? "");
+        // The page of list messages always needs a title. The API reference needs one only with more than one section.
+        if (!name && sections.length > 1) breaks("interactive.action.sections", "A section has no title. A list with more than one section needs a title for each.");
+        else if (!name) warn("interactive.action.sections", "The section has no title. One page of the documents says that it is necessary.");
+        if (name.length > LIMITS.listSectionTitle) breaks("interactive.action.sections", `The title of the section "${name}" has ${name.length} characters. The limit is ${LIMITS.listSectionTitle}.`);
+        for (const row of Array.isArray(s?.rows) ? s.rows : []) {
+          const id = String(row?.id ?? ""), title = String(row?.title ?? ""), description = String(row?.description ?? "");
+          if (id.length > LIMITS.listRowId) breaks("interactive.action.sections", `The id of the row "${title}" has ${id.length} characters. The limit is ${LIMITS.listRowId}.`);
+          if (title.length > LIMITS.listRowTitle) breaks("interactive.action.sections", `The title of the row "${title}" has ${title.length} characters. The limit is ${LIMITS.listRowTitle}.`);
+          if (description.length > LIMITS.listRowDescription) breaks("interactive.action.sections", `The description of the row "${title}" has ${description.length} characters. The limit is ${LIMITS.listRowDescription}.`);
+          if (ids.has(id)) breaks("interactive.action.sections", `Two rows have the id "${id}".`);
+          ids.add(id);
+        }
       }
     }
     if (it.type === "cta_url") {

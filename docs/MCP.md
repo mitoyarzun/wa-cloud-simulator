@@ -27,7 +27,7 @@ The page of that sandbox is at the same address as always, so you can watch the 
 | `status` | The webhook address, the Graph API base, the clock, the faults, the contacts |
 | `add_contact` | Adds a contact |
 | `send_message` | The contact writes a text. The result has the answer of your bot |
-| `tap_button` | The contact taps a reply button. The result has the answer |
+| `tap_button` | The contact taps a reply button, or picks a row of a list. The result has the answer |
 | `send_media` | The contact sends a file, or a picture of one pixel. Only a file in the folder where the server started (or in `WACS_MEDIA_ROOT`), and only a picture, video, audio, PDF or text file: a text in a chat can tell an agent to send a private file |
 | `get_chat` | The messages of one chat |
 | `wait_for_message` | Waits for a later message of your bot, such as a reminder |

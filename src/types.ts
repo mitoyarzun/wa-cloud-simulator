@@ -57,6 +57,9 @@ export interface Button {
   title: string;
   /** True for an item of a list. */
   list?: boolean;
+  /** For a row of a list message: its description, and the title of its section. */
+  description?: string;
+  section?: string;
 }
 
 /** A warning of the request lint. */
@@ -80,6 +83,8 @@ export interface MessageRecord {
   header?: string;
   footer?: string;
   buttons?: Button[];
+  /** A list message in the Meta format: the text of the button that opens it. Its rows are in `buttons`. */
+  list?: { button: string };
   link?: { label: string; url: string };
   media?: { id?: string; mime: string; url: string; voice?: boolean; filename?: string };
   template?: { name: string; language: string; params: Array<{ component: string; value: string }> };
@@ -210,7 +215,8 @@ export interface InboundEvent {
   contact: Contact;
   type: string;
   text?: string;
-  button?: { id: string; title: string; contextId?: string };
+  /** A tap on a reply button. `list`: the contact picked a row of a list message. */
+  button?: { id: string; title: string; contextId?: string; list?: boolean; description?: string };
   file?: MediaFile;
   caption?: string;
   filename?: string;
@@ -532,6 +538,12 @@ export interface Action {
   kind?: string;
 }
 
+/** A list message: the text of the button that opens it, and its rows. */
+export interface ListShape {
+  button: string;
+  rows: Array<{ title: string; description?: string; section?: string }>;
+}
+
 /** The parts of a message of the business that a replay compares. */
 export interface Shape {
   type: string;
@@ -540,6 +552,7 @@ export interface Shape {
   text?: string;
   footer?: string;
   buttons?: string[];
+  list?: ListShape;
   link?: { label: string; url: string };
   template?: { name: string; language: string; params: string[] };
   location?: Location;

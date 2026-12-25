@@ -23,6 +23,8 @@ test("a guest books a table", async () => {
 });
 ```
 
+`tap` also picks a row of a list message, by the title of the row: `alice.tap("Table for 4")`.
+
 `expectReply` waits for the next message of the business with that text, RegExp or test function. When
 the time is over, the error shows the full chat. A contact also has `sendMedia`, `sendLocation`, `react`,
 `read`, `block`, `closeWindow`, `messages` and `last`. The sandbox object has `advance(hours)`, `faults({...})`,
@@ -30,7 +32,7 @@ the time is over, the error shows the full chat. A contact also has `sendMedia`,
 process: `handler: (request) => app.fetch(request)`.
 
 With `strict: true`, a send request that breaks a documented limit gets error 100 and no message: a text that is too
-long, or two buttons with the same id or title. Without it, the message passes with a warning. `--strict` and
+long, two buttons with the same id or title, or two list rows with the same id. Without it, the message passes with a warning. `--strict` and
 `WACS_STRICT=1` do the same on the command line. Twilio does not have it.
 
 ## The request lint

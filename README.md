@@ -46,7 +46,7 @@ For Twilio, 360dialog or Kapso in place of Meta, add `--provider`: see [Other pr
 
 ## What it does
 
-- **Fake contacts.** Write to your bot as each one: text, button taps, media, reactions, locations.
+- **Fake contacts.** Write to your bot as each one: text, button taps, picks from a list, media, reactions, locations.
 - **Signed webhooks**, with a panel that shows each delivery and the answer of your app.
 - **The rules of the API.** The 24-hour window, the message statuses, and a warning on a request that the
   documents do not allow.

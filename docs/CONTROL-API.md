@@ -12,7 +12,7 @@ The page uses this API. A test can use it too.
 | `POST /api/contacts` `{count}`, `{names: [...]}` or `{contacts: [{name?, waId?}]}` | Many contacts |
 | `DELETE /api/contacts/<number>` | Removes a contact |
 | `POST /api/contacts/<number>/messages` `{type: "text", text}` | The contact sends a text |
-| `POST /api/contacts/<number>/messages` `{type: "button", id, title, contextId}` | The contact taps a button |
+| `POST /api/contacts/<number>/messages` `{type: "button", id, title, contextId}` | The contact taps a button. When `contextId` is a list message, the contact picks the row with this `id` |
 | `POST /api/contacts/<number>/media?kind=&caption=&filename=` with the bytes | The contact sends a file |
 | `POST /api/contacts/<number>/read` | The contact reads the chat |
 | `POST /api/contacts/<number>/close-window` | Closes the 24-hour window |

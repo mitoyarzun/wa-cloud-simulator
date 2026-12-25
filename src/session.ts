@@ -25,6 +25,7 @@ export function shapeOf(record: MessageRecord): Shape {
   if (record.text) shape.text = record.text;
   if (record.footer) shape.footer = record.footer;
   if (record.buttons) shape.buttons = record.buttons.map((b) => b.title);
+  if (record.list) shape.list = { button: record.list.button, rows: (record.buttons ?? []).map((b) => ({ title: b.title, ...(b.description ? { description: b.description } : {}), ...(b.section ? { section: b.section } : {}) })) };
   if (record.link) shape.link = { label: record.link.label, url: record.link.url };
   if (record.template) shape.template = { name: record.template.name, language: record.template.language, params: record.template.params.map((p) => `${p.component}: ${p.value}`) };
   if (record.location) shape.location = record.location;

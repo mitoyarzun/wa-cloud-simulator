@@ -8,7 +8,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { basename, extname, relative, isAbsolute } from "node:path";
 import { shapeOf } from "./session.js";
-import type { Location, MessageRecord, Warning } from "./types.js";
+import type { ListShape, Location, MessageRecord, Warning } from "./types.js";
 
 const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
@@ -93,7 +93,10 @@ export interface MessageView {
   header?: string;
   text?: string;
   footer?: string;
+  /** The titles of the reply buttons, or of the rows of a list. */
   buttons?: string[];
+  /** For a list message: the text of the button that opens it, and its rows. */
+  list?: ListShape;
   link?: { label: string; url: string };
   template?: { name: string; language: string; params: string[] };
   location?: Location;
@@ -146,6 +149,7 @@ export function view(m: ChatMessage): MessageView {
   if (s.text) out.text = s.text;
   if (s.footer) out.footer = s.footer;
   if (s.buttons) out.buttons = s.buttons;
+  if (s.list) out.list = s.list;
   if (s.link) out.link = s.link;
   if (s.template) out.template = s.template;
   if (s.location) out.location = s.location;
@@ -241,7 +245,7 @@ export function connect(options: ConnectOptions = {}) {
   }
 
   function matches(m: ChatMessage, want: Want): boolean {
-    const text = [m.header, m.text, m.footer, m.template?.name, ...(m.template?.params ?? []).map((p) => p.value), ...(m.buttons ?? []).map((b) => b.title)].filter(Boolean).join("\n");
+    const text = [m.header, m.text, m.footer, m.template?.name, ...(m.template?.params ?? []).map((p) => p.value), m.list?.button, ...(m.buttons ?? []).flatMap((b) => [b.section, b.title, b.description])].filter(Boolean).join("\n");
     return want instanceof RegExp ? want.test(text) : text.toLowerCase().includes(String(want).toLowerCase());
   }
 
@@ -296,7 +300,7 @@ export function connect(options: ConnectOptions = {}) {
     /** The contact sends a text. The result has the messages that the business sent as its answer. */
     send: (who: unknown, text: unknown, wait?: WaitOptions) => turn(who, (c) => api<{ webhook?: unknown }>("POST", `/api/contacts/${c.waId}/messages`, { type: "text", text: String(text) }), wait),
 
-    /** The contact taps the reply button with this title on the newest message that has it. */
+    /** The contact taps the reply button with this title, or picks the row of a list, on the newest message that has it. */
     tap: (who: unknown, title: unknown, wait?: WaitOptions) =>
       turn(who, (c) => {
         const low = String(title).trim().toLowerCase();

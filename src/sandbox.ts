@@ -111,7 +111,7 @@ function digits(value: unknown): string {
  *   port. With a value, a request to /api/ needs the header `authorization: Bearer <token>`. The page gets
  *   the token from its address, `/#token=<token>`, and keeps it for that tab.
  * - strict: true refuses a send request that breaks a documented limit, with error 100: a length over its limit,
- *   or two buttons with the same id or title. Default: the message passes with a warning. Not for "twilio".
+ *   two buttons with the same id or title, or two list rows with the same id. Default: the message passes with a warning. Not for "twilio".
  * - statusUrl, signBase, accountSid: for the provider "twilio" only. statusUrl: where the status callbacks go
  *   when a message has no StatusCallback. No value: no status callback. signBase: the public address of the
  *   app, for example "https://bot.example.com", when the app checks the signature with that address and not
@@ -535,7 +535,8 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
   /**
    * `message` is one of:
    * - { type: "text", text, replyTo? }: replyTo is the id of a message of the business that the contact quotes.
-   * - { type: "button", id, title, contextId }: a tap on a reply button of the business.
+   * - { type: "button", id, title, contextId }: a tap on a reply button of the business, or a pick of a list row
+   *   when `contextId` is a list message.
    * - { type: "image" | "video" | "audio" | "document", mediaId, caption?, filename?, voice?, replyTo? }
    * - { type: "reaction", messageId, emoji }: an empty emoji removes the reaction.
    * - { type: "location", latitude, longitude, name?, address? }
@@ -560,9 +561,16 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
       action.text = text;
     } else if (message.type === "button") {
       event.button = { id: String(message.id), title: String(message.title), ...(message.contextId ? { contextId: String(message.contextId) } : {}) };
+      const source = message.contextId ? contact.messages.find((m) => m.id === String(message.contextId) && m.dir === "out") : undefined;
+      if (source?.list) {
+        // The webhook has the title and the description of the row as the business sent them.
+        const row = source.buttons?.find((b) => b.id === event.button!.id);
+        if (!row) throw new Error(`The list has no row with the id "${event.button.id}".`);
+        Object.assign(event.button, { title: row.title, list: true, ...(row.description ? { description: row.description } : {}) });
+      }
       record.type = "button";
-      record.text = String(message.title);
-      action.title = String(message.title);
+      record.text = event.button.title;
+      action.title = event.button.title;
     } else if (["image", "video", "audio", "document"].includes(message.type)) {
       const file = getMedia(message.mediaId);
       if (!file) throw new Error("No media with that id.");
