@@ -157,7 +157,17 @@ function bubble(g: ApiContact, m: ApiMessage) {
       else node.title = "The sandbox does not load this address.";
       if (isVideo) (node as HTMLVideoElement).controls = true;
       b.append(node);
-    } else b.append(el("div", "tpl", `[${m.type}]`));
+    } else if (m.type === "audio") {
+      const node = el("audio");
+      const address = mediaAddress(m.media.url);
+      if (address) node.src = address;
+      else node.title = "The sandbox does not load this address.";
+      node.controls = true;
+      b.append(node);
+    } else {
+      const address = mediaAddress(m.media.url);
+      b.append(address ? linkNode(m.media.filename || `[${m.type}]`, address) : el("div", "tpl", `[${m.type}]`));
+    }
   }
   if (m.template) {
     b.append(el("div", "tpl", `Template ${m.template.name} (${m.template.language})`));

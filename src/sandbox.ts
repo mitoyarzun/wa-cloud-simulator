@@ -203,7 +203,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     try {
       mkdirSync(mediaDir!, { recursive: true });
       writeFileSync(join(mediaDir!, file.id), file.bytes);
-      writeFileSync(join(mediaDir!, `${file.id}.json`), JSON.stringify({ id: file.id, at: file.at, mime: file.mime, sha256: file.sha256 }));
+      writeFileSync(join(mediaDir!, `${file.id}.json`), JSON.stringify({ id: file.id, at: file.at, mime: file.mime, sha256: file.sha256, uploaded: file.uploaded }));
     } catch {
       // The file stays in memory.
     }
@@ -646,9 +646,9 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     return true;
   }
 
-  function addMedia(bytes: Buffer, mime: unknown): MediaFile {
+  function addMedia(bytes: Buffer, mime: unknown, uploaded = false): MediaFile {
     const id = String(1_000_000_000_000 + Math.floor(Math.random() * 9e12));
-    const file: MediaFile = { id, at: cfg.now(), mime: String(mime || "application/octet-stream").split(";")[0].trim(), bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    const file: MediaFile = { id, at: cfg.now(), mime: String(mime || "application/octet-stream").split(";")[0].trim(), bytes, sha256: createHash("sha256").update(bytes).digest("hex"), ...(uploaded ? { uploaded } : {}) };
     media.set(id, file);
     writeMedia(file);
     // Keep the memory use bounded: the oldest files go first.
@@ -913,13 +913,13 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
 
   // ---- HTTP ----
 
-  function readBody(req: IncomingMessage): Promise<Buffer> {
+  function readBody(req: IncomingMessage, max = MAX_BODY): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
       let size = 0;
       req.on("data", (chunk: Buffer) => {
         size += chunk.length;
-        if (size > MAX_BODY) {
+        if (size > max) {
           reject(new Error("The body is too large."));
           req.destroy();
           return;
@@ -1002,7 +1002,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
         return send(res, out.status, out.json);
       }
       if (!found || (until && cfg.now() > until)) return send(res, 404, { error: found ? "The address of this media file is too old. Ask for a new one with GET /<media id>." : "no media" });
-      // A contact file can be HTML or SVG with a script in it. The browser must not run it with the rights of
+      // A file can be HTML or SVG with a script in it. The browser must not run it with the rights of
       // this page: only a picture, a video, an audio file and a PDF open as they are.
       const plain = /^(image\/(?!svg)|video\/|audio\/|application\/pdf$)/i.test(found.mime);
       res.writeHead(200, {
@@ -1144,7 +1144,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     /** The lines of the start text that say how the app under test connects: a list of [label, value]. */
     lines: (port: number) => provider.lines(ctx, port),
     addContact, addContacts, removeContact, setContact, contact: (waId: unknown) => state.contacts[digits(waId)] ?? null,
-    contactSends, contactReads, contactDeletes, addMedia, closeWindow, reset,
+    contactSends, contactReads, contactDeletes, addMedia: (bytes: Buffer, mime: unknown) => addMedia(bytes, mime), closeWindow, reset,
     /** One send request in the Meta format. Only for a provider with that format. */
     // A provider with no `send` throws a TypeError here, as before.
     businessSends: (phoneNumberId: string, body: Json, version?: string | null) => {
