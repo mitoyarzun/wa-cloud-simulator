@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 
 import { CATEGORIES, CHECKED, GRAPH_VERSION, LIMITS, isCategory } from "./meta.js";
 import { providerOf } from "./providers/index.js";
+import { graphError } from "./providers/meta.js";
 import { ROOT } from "./root.js";
 import { DEFAULT_MASKS, SESSION_FORMAT, replay, shapeOf } from "./session.js";
 import type {
@@ -109,6 +110,8 @@ function digits(value: unknown): string {
  * - token: a secret for the control API. No value: no check, which is correct when only you can reach the
  *   port. With a value, a request to /api/ needs the header `authorization: Bearer <token>`. The page gets
  *   the token from its address, `/#token=<token>`, and keeps it for that tab.
+ * - strict: true refuses a send request that breaks a documented limit, with error 100: a length over its limit,
+ *   or two buttons with the same id or title. Default: the message passes with a warning. Not for "twilio".
  * - statusUrl, signBase, accountSid: for the provider "twilio" only. statusUrl: where the status callbacks go
  *   when a message has no StatusCallback. No value: no status callback. signBase: the public address of the
  *   app, for example "https://bot.example.com", when the app checks the signature with that address and not
@@ -118,6 +121,7 @@ function digits(value: unknown): string {
  */
 export function createSandbox(options: SandboxOptions = {}): Sandbox {
   const provider = providerOf(options.provider);
+  if (options.strict && provider.name === "twilio") throw new Error("The option strict is for the Meta format only. The provider twilio does not have it.");
   const cfg: Config = {
     provider: provider.name,
     webhookUrl: options.webhookUrl ?? "http://localhost:8787/webhook",
@@ -132,6 +136,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     names: nameSet(options.names),
     token: String(options.token ?? ""),
     allowHosts: (options.allowHosts ?? []).map((name) => String(name).trim().toLowerCase()).filter(Boolean),
+    strict: options.strict === true,
     retryDelays: Array.isArray(options.retryDelays) ? options.retryDelays.map(Number) : [0, 3000, 12000],
     /** More headers for each webhook. Some providers let the app set them. */
     webhookHeaders: {},
@@ -983,6 +988,11 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     if (method === "GET" && file) {
       const found = getMedia(file[1]);
       const until = Number(url.searchParams.get("until"));
+      // Meta refuses this download with no access token, and a bot that forgets the header must fail here too.
+      if (until && !/^Bearer \S+/.test(req.headers.authorization ?? "")) {
+        const out = graphError(401, 190, "Invalid OAuth access token - Cannot parse access token", "The download of a media file needs the same header as GET /<media id>: authorization: Bearer <access token>.");
+        return send(res, out.status, out.json);
+      }
       if (!found || (until && cfg.now() > until)) return send(res, 404, { error: found ? "The address of this media file is too old. Ask for a new one with GET /<media id>." : "no media" });
       // A contact file can be HTML or SVG with a script in it. The browser must not run it with the rights of
       // this page: only a picture, a video, an audio file and a PDF open as they are.

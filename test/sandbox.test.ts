@@ -92,6 +92,27 @@ test("a plain message outside the window fails with 131047, and a template passe
   await t.stop();
 });
 
+test("each status of a message has the callback data of its send request", async () => {
+  const t = await start();
+  t.sandbox.addContact({ waId: "14155550101" });
+  await t.sandbox.contactSends("14155550101", { type: "text", text: "hi" });
+  const send = async (extra: Json) => {
+    const from = t.hooks.length;
+    await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "text", text: { body: "x" }, ...extra });
+    await t.settle();
+    await t.sandbox.contactReads("14155550101");
+    return t.hooks.slice(from).map((h) => value(h).statuses[0]);
+  };
+  const tracked = await send({ biz_opaque_callback_data: "order-77" });
+  assert.deepEqual(tracked.map((s) => [s.status, s.biz_opaque_callback_data]), [["sent", "order-77"], ["delivered", "order-77"], ["read", "order-77"]]);
+  // No value: no field.
+  assert.ok((await send({})).every((s) => !("biz_opaque_callback_data" in s)));
+  // A failure has it too.
+  t.advance(25 * 3600_000);
+  assert.deepEqual((await send({ biz_opaque_callback_data: "late" })).map((s) => [s.status, s.biz_opaque_callback_data]), [["failed", "late"]]);
+  await t.stop();
+});
+
 test("a tap on a reply button arrives as an interactive message with its context", async () => {
   const t = await start();
   t.sandbox.addContact({ waId: "14155550101" });
@@ -113,6 +134,15 @@ test("the send request is checked: token, line, buttons", async () => {
   const body = { messaging_product: "whatsapp", to: "14155550101", type: "text", text: { body: "x" } };
   assert.equal((await t.graph(`${PHONE}/messages`, body, "")).status, 401);
   assert.equal((await t.graph("999/messages", body)).status, 400);
+  // A wrong number gets the error object of the Graph API, and makes no contact.
+  for (const to of ["12", "1234567890123456"]) {
+    const wrong = await t.graph(`${PHONE}/messages`, { ...body, to });
+    assert.equal(wrong.status, 400);
+    const { error } = (await wrong.json()) as Json;
+    assert.deepEqual([error.code, error.type], [100, "OAuthException"]);
+    assert.match(error.error_data.details, /7 to 15 digits/);
+  }
+  assert.equal(t.sandbox.snapshot().contacts.length, 1);
   const four = [1, 2, 3, 4].map((n) => ({ type: "reply", reply: { id: `b${n}`, title: `B${n}` } }));
   const res = await t.graph(`${PHONE}/messages`, { messaging_product: "whatsapp", to: "14155550101", type: "interactive", interactive: { type: "button", body: { text: "x" }, action: { buttons: four } } });
   assert.equal(res.status, 400);
@@ -133,6 +163,11 @@ test("a picture of a contact downloads in two steps", async () => {
   assert.equal(info.file_size, 9);
   const bytes = await (await fetch(info.url, { headers: { authorization: "Bearer t" } })).text();
   assert.equal(bytes, "fake-jpeg");
+  // The second step needs the access token too. The page uses the address with no end time, and needs none.
+  const bare = await fetch(info.url);
+  assert.equal(bare.status, 401);
+  assert.equal(((await bare.json()) as Json).error.code, 190);
+  assert.equal((await fetch(info.url.split("?")[0])).status, 200);
   await t.stop();
 });
 

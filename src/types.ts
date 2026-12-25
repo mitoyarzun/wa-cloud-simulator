@@ -93,6 +93,8 @@ export interface MessageRecord {
   reactionOut?: string;
   deleted?: boolean;
   warnings?: Warning[];
+  /** `biz_opaque_callback_data` of the send request. Each status webhook of the message has it. */
+  callbackData?: string;
   /** The Graph API version in the path of the send request. */
   version?: string;
   /** The text of a failure. */
@@ -297,6 +299,8 @@ export interface SandboxOptions {
   token?: string;
   /** More host names that the sandbox answers to, for example the name of a tunnel. */
   allowHosts?: string[];
+  /** True: a send request that breaks a documented limit gets error 100, not only a warning. */
+  strict?: boolean;
   statusUrl?: string;
   signBase?: string;
   accountSid?: string;
@@ -321,6 +325,7 @@ export interface Config {
   names: string;
   token: string;
   allowHosts: string[];
+  strict: boolean;
   retryDelays: number[];
   webhookHeaders: Record<string, string>;
   statusUrl: string;

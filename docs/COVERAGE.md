@@ -27,6 +27,7 @@ No row is compared with a capture from the real API. Test with a real number bef
 | `context.message_id` (a quoted reply) | Yes | Official |
 | `status: "read"` with `typing_indicator` | Yes | Not checked on 15 December 2026 |
 | `GET /<media id>`, then the download of `url` | Yes | Official |
+| The download of `url` needs the access token: status 401 and error 190 with none | Yes | Official: "the request will fail". The status and the code are a guess |
 | The media address is valid for 5 minutes, then 404 | Yes | Official |
 | The media id of a received message is valid for 7 days | Yes | Official |
 | `recipient` with a business-scoped user id in place of `to` | No | Official |
@@ -50,6 +51,7 @@ No row is compared with a capture from the real API. Test with a real number bef
 | `messages`: `edit`, `sticker`, `contacts`, `system` | No | |
 | `statuses`: `sent`, `delivered`, `read` | Yes | Official |
 | `statuses`: `pricing` with `type`, `category`, `subtype` | Yes, on `sent` and `delivered` | Official. The pages do not agree on which statuses have it |
+| `statuses`: `biz_opaque_callback_data`, when the send request has it. 512 characters | Yes, on each status | Official. The limit is from an old page |
 | `statuses`: `conversation` | No | Official: v24.0 and later do not send it |
 | `statuses`: `played` | No | |
 | `statuses`: `failed` with `errors` (`code`, `title`, `message`, `error_data.details`, `href`) | Yes | Official |
@@ -71,7 +73,9 @@ No row is compared with a capture from the real API. Test with a real number bef
 | The first 1,000 service messages of each month have no charge | Official |
 | A template is a utility message until you set its category | A choice of the sandbox. It does not know the templates of an account |
 | A message to a number with no chat makes a contact with that number | A choice of the sandbox |
+| A `to` with less than 7 or more than 15 digits: error 100 as the answer | Not in the documents. The code is a guess |
 | The lint warns of a field that the documents do not name | Meta: error 100 for "unsupported or misspelled parameters". No page says when |
+| `--strict`: error 100 for a length over its limit and for two buttons with the same id or title | The limits are official. Error 100 has the note "Ensure your parameter is under any length restriction". The exact code and text of each case are a guess |
 | The lint warns of two buttons with the same id or title | Official: "must be unique". The error of Meta is not in the documents |
 
 ## Not modeled, and not checked

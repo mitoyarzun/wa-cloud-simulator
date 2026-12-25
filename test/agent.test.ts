@@ -138,6 +138,31 @@ test("the command line: the options, the text and JSON results, and the exit cod
   assert.equal((await cli("contacts")).text, 'No contacts. Add one: add "Alice"');
 });
 
+test("the command line: a webhook that failed is in the text, and gives code 1 when no answer came", async () => {
+  let answer: () => Response = () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); };
+  // The app answers only the messages. An answer to a status would make the next status, with no end.
+  const wa = await startSandbox({ handler: async (request) => (((await request.json()) as Json).entry[0].changes[0].value.messages ? answer() : new Response("ok")) });
+  open.push(wa);
+  const alice = wa.contact("Alice");
+  const cli = (...argv: string[]) => run([...argv, "--url", wa.graphBase], {});
+  for (const wait of ["0", "150"]) {
+    const down = await cli("send", "alice", "hi", "--wait", wait);
+    assert.equal(down.code, 1);
+    assert.equal(down.text, "The webhook failed: No answer from http://app.test/webhook: ECONNREFUSED");
+  }
+  answer = () => new Response("wrong signature", { status: 401 });
+  const refused = await cli("media", "alice", "--wait", "150");
+  assert.deepEqual([refused.code, refused.text], [1, "The webhook failed with status 401: wrong signature"]);
+  // The app sent its answer, and then failed. The text has the two.
+  answer = () => { wa.sandbox.businessSends(wa.phoneNumberId, { messaging_product: "whatsapp", to: alice.waId, type: "text", text: { body: "hello" } }); return new Response("crash", { status: 500 }); };
+  const half = await cli("send", "alice", "hi", "--wait", "1500");
+  assert.deepEqual([half.code, half.text], [0, "business: hello\nThe webhook failed with status 500: crash"]);
+  answer = () => new Response("ok");
+  const quiet = await cli("send", "alice", "hi", "--wait", "150");
+  assert.deepEqual([quiet.code, quiet.text], [0, "(no answer of the business in this time)"]);
+  assert.deepEqual((await cli("send", "alice", "hi", "--wait", "0")).text, "Sent as Alice.");
+});
+
 const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" } };
 
 test("MCP with the initialize step: the versions, the tools and a conversation", async () => {
@@ -370,9 +395,26 @@ test("the command line removes control characters of an app, and checks its opti
   assert.deepEqual(await bin(["--token"]), { code: 2, out: "", err: "The option --token needs a value.\n" });
   assert.equal((await bin(["--token", "--no-autosave"])).code, 2);
   assert.deepEqual(await bin(["sned", "alice", "hi"]), { code: 2, out: "", err: '"sned" is not a command. See --help.\n' });
+  // A wrong option must not start a sandbox with the default value.
+  assert.deepEqual(await bin(["--webhok-url", "http://localhost:9999/x"]), { code: 2, out: "", err: "--webhok-url is not an option. Did you mean --webhook-url? See --help.\n" });
+  assert.deepEqual(await bin(["demo", "--prot=9000"]), { code: 2, out: "", err: "--prot is not an option. Did you mean --port? See --help.\n" });
+  assert.equal((await bin(["-p", "9000"])).err, "-p is not an option. See --help.\n");
+  assert.equal((await bin(["--url", "http://localhost:1"])).code, 2);
+  assert.equal((await bin(["--strict=no"])).err, "The option --strict takes no value.\n");
+  assert.equal((await bin(["send", "alice", "hi", "--wiat", "100"])).err, "--wiat is not an option. Did you mean --wait? See --help.\n");
+  assert.equal((await bin(["--names", "fr"])).err, 'Unknown name set "fr". Use one of: en, es.\n');
+  for (const wrong of ["abc", "0", "70000", "80.5"]) assert.deepEqual(await bin(["--port", wrong]), { code: 2, out: "", err: `The port is a number from 1 to 65535. "${wrong}" is not one.\n` });
+
   const probe = await startSandbox();
+  open.push(probe);
   const port = new URL(probe.graphBase).port;
-  await probe.stop();
+  // The port is in use: one line, for each way to start.
+  for (const first of [[], ["demo"]]) {
+    const busy = await bin([...first, "--port", port, "--no-autosave"]);
+    assert.equal(busy.code, 1);
+    assert.match(busy.err, new RegExp(`^Port ${port} is in use\\. If a sandbox runs there, open http://localhost:${port}\\. .*\\n$`));
+  }
+  await open.pop()!.stop();
   const joined = await bin([`--port=${port}`, "--token=s3 cret", "--no-autosave"]);
   assert.match(joined.out, new RegExp(`wa-cloud-simulator is at http://localhost:${port}/#token=s3%20cret\\n`));
   assert.match(joined.out, /Token: {12}on/);
