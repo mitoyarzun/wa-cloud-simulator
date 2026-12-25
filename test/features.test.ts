@@ -108,9 +108,10 @@ test("one clock: the window closes and the media address gets too old", async ()
   await alice.sendMedia(Buffer.from("fake"), "image/jpeg");
   const id = values()[0].messages[0].image.id;
   const info = (await (await fetch(`${wa.graphBase}/${GRAPH_VERSION}/${id}`, { headers: { authorization: "Bearer t" } })).json()) as Json;
-  assert.equal((await fetch(info.url)).status, 200);
+  const download = async () => (await fetch(info.url, { headers: { authorization: "Bearer t" } })).status;
+  assert.equal(await download(), 200);
   wa.advance(25);
-  assert.equal((await fetch(info.url)).status, 404);
+  assert.equal(await download(), 404);
   await say(alice.waId, { type: "text", text: { body: "tarde" } });
   await settle();
   assert.equal(alice.last?.status, "failed");
@@ -186,6 +187,36 @@ test("the lint warns, and the message still passes", async () => {
   assert.deepEqual(twins.map((w) => w.field), ["interactive.body.text", "interactive.footer.text", "interactive.action.buttons", "interactive.action.buttons"]);
   assert.deepEqual(lint({ messaging_product: "whatsapp", recipient_type: "individual", to: "14155550101", type: "text", text: { body: "ok" } }), []);
   await wa.stop();
+});
+
+test("strict: a request that breaks a documented limit gets error 100, and a warning of a different kind passes", async () => {
+  const buttons = (...titles: string[]) => ({ buttons: titles.map((title, i) => ({ type: "reply", reply: { id: `b${i}`, title } })) });
+  const question = (text: string, action: Json) => ({ type: "interactive", interactive: { type: "button", body: { text }, action } });
+  const broken: Array<[string, Json]> = [
+    ["interactive.body.text", question("x".repeat(1025), buttons("Yes"))],
+    ["interactive.action.buttons", question("Sure?", buttons("Yes", "Yes"))],
+    ["image.caption", { type: "image", image: { link: "https://a.test/b.jpg", caption: "x".repeat(1025) } }],
+    ["biz_opaque_callback_data", { type: "text", text: { body: "x" }, biz_opaque_callback_data: "x".repeat(513) }],
+  ];
+  for (const strict of [true, false]) {
+    const { wa, say } = await withBot({ quiet: true, sandbox: { strict } });
+    const alice = wa.contact("Alice");
+    await alice.send("hi");
+    for (const [field, body] of broken) {
+      const res = await say(alice.waId, body);
+      assert.equal(res.status, strict ? 400 : 200, field);
+      if (!strict) { assert.equal(alice.last?.warnings?.[0].field, field); continue; }
+      const { error } = (await res.json()) as Json;
+      assert.equal(error.code, 100);
+      assert.ok(error.error_data.details.startsWith(`${field}: `), error.error_data.details);
+    }
+    assert.equal(alice.messages.filter((m) => m.dir === "out").length, strict ? 0 : broken.length);
+    // At the limit, and with a warning that is only an advice.
+    assert.equal((await say(alice.waId, question("x".repeat(1024), buttons("Yes", "No")))).status, 200);
+    assert.equal((await say(alice.waId, { type: "text", color: "red", text: { body: "x" } })).status, 200);
+    assert.equal(alice.last?.warnings?.[0].field, "color");
+  }
+  await assert.rejects(startSandbox({ provider: "twilio", strict: true }), /strict is for the Meta format only/);
 });
 
 test("the cost meter: a price for each category and each start of a number", async () => {

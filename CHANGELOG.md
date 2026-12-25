@@ -3,6 +3,32 @@
 Each version of the package has a section here, with the newest version first. A test fails when the version
 in `package.json` has no section, so add the section in the same commit as the new version number.
 
+## 0.4.0 (2026-12-24)
+
+### New
+
+- `--strict` (`strict: true` in a test, or `WACS_STRICT=1`) refuses a send request that breaks a documented limit,
+  with error 100: a text that is too long, or two buttons with the same id or title. Without it, the message passes
+  with a warning, as before. Twilio does not have this option.
+- Each status webhook has the `biz_opaque_callback_data` of its send request.
+- The lint warns of a `biz_opaque_callback_data` with more than 512 characters.
+
+### Changed
+
+- **The download of a media file needs the header `authorization: Bearer <token>`**, as with Meta. Before, a bot that
+  forgets the header passed here and failed in production. The answer is status 401 with error 190. This is for the
+  address that `GET /<media id>` gives. 360dialog, Kapso and Twilio stay as they are.
+- **An option that does not exist stops the command** with code 2. Before, the sandbox ignored it, so
+  `--webhok-url` started a sandbox with the default address.
+- **`send`, `tap` and `media` end with code 1** when the webhook failed and no answer came.
+
+### Fixed
+
+- `send`, `tap` and `media` print why a webhook failed, for example `ECONNREFUSED`. Before, the text was only
+  "no answer of the business in this time".
+- A send request with a wrong number in `to` gets the error object of the Graph API. Before, `error` was a text.
+- A port that is in use, a wrong port and an unknown set of names give one clear line, not a stack trace.
+
 ## 0.3.1 (2026-12-17)
 
 ### Security

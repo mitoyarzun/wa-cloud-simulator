@@ -2,7 +2,8 @@
 // Each command is one call of the client, so a shell script or a coding agent can test an app with them.
 
 import { SandboxError, connect, line } from "./client.js";
-import type { Client, ConnectOptions, Faults } from "./client.js";
+import { notAnOption } from "./options.js";
+import type { Client, ConnectOptions, Faults, TurnResult } from "./client.js";
 
 /** The options of a command line: a text, or `true` for an option that has no value. */
 export type CliOptions = Record<string, string | true | undefined>;
@@ -21,6 +22,7 @@ export const CLIENT_HELP = `Commands for a sandbox that runs. Each one takes --u
   add [name] [--number <n>]      Add a contact. No name: a random name.
   remove <contact>               Remove a contact.
   send <contact> <text>          Write to the app as the contact, then print the answer of the app.
+                                 Code 1 when the webhook failed and no answer came. The same for tap and media.
   tap <contact> <button title>   Tap a reply button, then print the answer of the app.
   media <contact> [file] [--caption <text>]
                                  Send a file as the contact. No file: a picture of one pixel.
@@ -47,8 +49,12 @@ export const CLIENT_HELP = `Commands for a sandbox that runs. Each one takes --u
 
 export const CLIENT_COMMANDS = ["status", "contacts", "add", "remove", "send", "tap", "media", "chat", "expect", "read", "close-window", "webhooks", "clock", "faults", "reset"];
 
-/** Splits the arguments into words and options. An option in `flags` has no value. */
-export function parse(argv: string[], flags: string[] = ["json", "yes", "start", "no-wait", "help"]): { words: string[]; options: CliOptions } {
+/** The options of the commands for a sandbox that runs: those with no value, and all of them. */
+const CLIENT_FLAGS = ["json", "yes", "start", "no-wait", "help"];
+const CLIENT_OPTIONS = [...CLIENT_FLAGS, "url", "port", "token", "wait", "number", "caption", "kind", "last"];
+
+/** Splits the arguments into words and options. An option in `flags` has no value. With `known`, a different name is an error. */
+export function parse(argv: string[], flags: string[] = CLIENT_FLAGS, known?: string[]): { words: string[]; options: CliOptions } {
   const words: string[] = [], options: CliOptions = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -56,6 +62,7 @@ export function parse(argv: string[], flags: string[] = ["json", "yes", "start",
     // "+25" and "-5" are words, not options.
     if (!arg.startsWith("--")) { words.push(arg); continue; }
     const [key, inline] = arg.slice(2).split(/=(.*)/s) as [string, string | undefined];
+    if (known && !known.includes(key)) throw new SandboxError(notAnOption(`--${key}`, known));
     if (inline !== undefined) options[key] = inline;
     else if (flags.includes(key)) options[key] = true;
     else if (argv[i + 1] !== undefined) options[key] = argv[++i];
@@ -97,13 +104,26 @@ function pattern(text: string): string | RegExp {
 }
 
 const contactLine = (c: { name: string; number: string; messages: number; windowOpen: boolean; blocked?: boolean; noAccount?: boolean }) => `${c.name}  +${c.number}  ${c.messages} message${c.messages === 1 ? "" : "s"}${c.windowOpen ? "" : "  window closed"}${c.blocked ? "  blocked the business" : ""}${c.noAccount ? "  no account" : ""}`;
-const replyLines = (list: Parameters<typeof line>[0][]) => (list.length ? list.map(line).join("\n") : "(no answer of the business in this time)");
+
+/**
+ * The result of an action of a contact: the answer of the app, or `done` when there was no wait. A webhook that
+ * failed is a line of the text. Code 1 when it failed and no answer came: the app does not run, or refused it.
+ */
+function turnResult(out: TurnResult, waited: boolean, done: string): CommandResult {
+  const hook = out.webhook as { ok?: boolean; error?: string; status?: number } | null;
+  const failed = hook?.ok === false;
+  const text = [
+    ...(waited ? out.replies.map(line) : failed ? [] : [done]),
+    ...(failed ? [`The webhook failed${hook.status ? ` with status ${hook.status}` : ""}: ${hook.error}`] : waited && out.replies.length === 0 ? ["(no answer of the business in this time)"] : []),
+  ].join("\n");
+  return { code: failed && out.replies.length === 0 ? 1 : 0, text, json: out };
+}
 
 /**
  * Runs one command. The result: { code, text, json }. `text` is for a person, `json` for a program.
  */
 export async function run(argv: string[], env: NodeJS.ProcessEnv = process.env, deps: { connect?: (options: ConnectOptions) => Client } = {}): Promise<CommandResult> {
-  const { words, options } = parse(argv);
+  const { words, options } = parse(argv, CLIENT_FLAGS, CLIENT_OPTIONS);
   const [command, ...rest] = words;
   const wa = (deps.connect ?? connect)(target(options, env));
   const waitMs = Number(options.wait ?? 5000);
@@ -143,15 +163,15 @@ export async function run(argv: string[], env: NodeJS.ProcessEnv = process.env, 
     }
     case "send": {
       const out = await wa.send(need(rest[0], "a contact"), need(rest.slice(1).join(" "), "a text"), wait);
-      return { code: 0, text: wait.waitMs ? replyLines(out.replies) : `Sent as ${out.contact.name}.`, json: out };
+      return turnResult(out, wait.waitMs > 0, `Sent as ${out.contact.name}.`);
     }
     case "tap": {
       const out = await wa.tap(need(rest[0], "a contact"), need(rest.slice(1).join(" "), "the title of a button"), wait);
-      return { code: 0, text: wait.waitMs ? replyLines(out.replies) : `Tapped as ${out.contact.name}.`, json: out };
+      return turnResult(out, wait.waitMs > 0, `Tapped as ${out.contact.name}.`);
     }
     case "media": {
       const out = await wa.sendMedia(need(rest[0], "a contact"), { path: rest[1], caption: String(options.caption ?? ""), kind: options.kind as string | undefined }, wait);
-      return { code: 0, text: wait.waitMs ? replyLines(out.replies) : `Sent as ${out.contact.name}.`, json: out };
+      return turnResult(out, wait.waitMs > 0, `Sent as ${out.contact.name}.`);
     }
     case "chat": {
       const out = await wa.chat(need(rest.join(" "), "a contact"), { last: options.last ? Number(options.last) : undefined });

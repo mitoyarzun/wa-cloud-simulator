@@ -134,6 +134,7 @@ A large screen with 24 contacts:
 - **Contacts on autopilot.** A contact answers the business after a pause, with a tap or a text.
 - **Record and replay.** Record a session by hand. A replay reports each message of the business that changed.
 - **A request lint.** A warning on each send request that has a field or a length that the documents do not allow.
+  With `--strict`, a request that breaks a documented limit gets error 100, as a test wants it.
 - **More contact actions.** A reaction, a quoted reply, a location, a voice note, a deleted message,
   a message of an unknown kind, a block of the business, and a number with no account.
 - **A test library** for `node:test` and other test runners.
@@ -213,6 +214,10 @@ the time is over, the error shows the full chat. A contact also has `sendMedia`,
 `replay(file)` and `deliveries`. With the option `handler`, the webhooks go to a function in the same
 process: `handler: (request) => app.fetch(request)`.
 
+With `strict: true`, a send request that breaks a documented limit gets error 100 and no message: a text that is too
+long, or two buttons with the same id or title. Without it, the message passes with a warning. `--strict` and
+`WACS_STRICT=1` do the same on the command line. Twilio does not have it.
+
 ## The command line
 
 The same command drives a sandbox that runs. Start the sandbox in one terminal, and use these in a second one:
@@ -230,6 +235,9 @@ npx wa-cloud-simulator chat alice
 ```
 business: Welcome to Harbor Kitchen. What do you want to do? [Book a table] [Opening hours] [See the menu]
 ```
+
+When the webhook fails, they print the reason, for example `ECONNREFUSED` when your bot does not run. They end
+with code 1 when the webhook failed and no answer came.
 
 `expect` ends with code 1 when no message of your bot has the text, so a shell script can be a test.
 A contact is a number, a name or a part of a name. `--json` prints each result as JSON.
@@ -311,7 +319,8 @@ WACS_TOKEN="a long random text" npx wa-cloud-simulator --webhook-url "..." --app
   the computer can see the options of a command.
 - The Graph API side stays as it is: your bot sends its own access token, and the sandbox accepts each one.
   A person who can reach the port can thus still write into a chat as the business.
-- The media files at `/media/<id>` have no token check. Their protection is the random id.
+- The media files at `/media/<id>` do not check this token. Their protection is the random id. The address that
+  `GET /<media id>` gives to your bot needs the access token of the bot, as with Meta. Each value passes.
 
 ## Record and replay
 
