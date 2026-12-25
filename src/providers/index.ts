@@ -8,7 +8,7 @@ import { twilioProvider } from "./twilio.js";
 import type { Provider } from "../types.js";
 
 export const PROVIDERS: Record<string, () => Provider> = {
-  meta: () => metaProvider(),
+  meta: () => metaProvider({ uploads: true }),
   twilio: () => twilioProvider(),
   "360dialog": () => dialog360Provider(),
   kapso: () => kapsoProvider("kapso"),

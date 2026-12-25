@@ -37,7 +37,8 @@ A large screen with 24 contacts:
 - **More contact actions.** A reaction, a quoted reply, a location, a voice note, a deleted message,
   a message of an unknown kind, a block of the business, and a number with no account.
 - **Signed webhooks.** Each webhook has `X-Hub-Signature-256`. The page shows each delivery and its result.
-- **Messages of the business.** Text, reply buttons, a link button, media by link, templates, and
+- **Messages of the business.** Text, reply buttons, a link button, media by link or by an uploaded
+  file (`POST /<phone id>/media`, for the provider `meta`), templates, and
   mark-as-read with the typing indicator. The statuses `sent`, `delivered` and `read` follow.
 - **The 24-hour window.** A message that is not a template fails with `131047` outside the window.
   One button closes the window of a contact.
