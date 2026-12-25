@@ -33,7 +33,7 @@ Usage: wa-cloud-simulator [options]
 
   --port <n>              Port of the sandbox. Default 8790.            (WACS_PORT)
   --provider <name>       The provider to stand in for: meta, twilio, 360dialog, kapso,
-                          kapso-meta. Default meta. See the README.      (WACS_PROVIDER)
+                          kapso-meta. Default meta. See docs/PROVIDERS.md. (WACS_PROVIDER)
   --webhook-url <url>     Where your app gets its webhooks.              (WACS_WEBHOOK_URL)
   --app-secret <text>     Key of the webhook signature. For Twilio: the Auth Token. For 360dialog:
                           the platform secret. For Kapso: the secret_key. (WACS_APP_SECRET)
