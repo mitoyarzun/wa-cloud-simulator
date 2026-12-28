@@ -1064,6 +1064,9 @@ function renderLine() {
   $("tl-pos").textContent = step === null ? `Now · ${list.length} request${list.length === 1 ? "" : "s"}` : i < 0 ? `A different chat · ${list.length} requests` : `Step ${i + 1} of ${list.length}`;
   $<HTMLButtonElement>("tl-prev").disabled = step === null ? list.length === 0 : !list.some((e) => e.n < step!);
   $<HTMLButtonElement>("tl-next").disabled = step === null || !list.some((e) => e.n > step!);
+  // Now: only the way back in time, as the main button.
+  $("tl-prev").classList.toggle("main", step === null);
+  $("tl-next").hidden = step === null;
   $("tl-live").hidden = step === null;
   $("tl-live").textContent = fileLine ? "Close the file" : "Back to now";
   $("tl-replay").textContent = lineWho ? `Replay ${names.get(lineWho)}` : "Replay all chats";

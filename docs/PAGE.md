@@ -74,7 +74,7 @@ Each contact is a small chat window on a desk.
 The sandbox records each webhook (→) and each API call of your app (←) all the time, so a failure that you see is
 already in the record.
 
-- **Go back.** Select a request, or use the two arrow buttons or the arrow keys. The chats show how they were just after that
+- **Go back.** Select "Rewind" or a request. "Rewind" and "Forward", or the arrow keys, move one request. The chats show how they were just after that
   request, and the request opens with its body and its answer. The chats of the past are for reading only. "Back to
   now" ends it. Your app does not go back: the sandbox cannot change its memory.
 - **One chat.** Select a contact at the top of the panel, or "Timeline of this contact" in the menu of its window.
