@@ -158,12 +158,15 @@ export interface Contact {
   blocked: boolean;
   noAccount: boolean;
   auto: Auto | null;
+  /** For a contact that a replay made: the number of the contact in the record. */
+  replayOf?: string;
 }
 
 export interface NewContact {
   name?: unknown;
   waId?: unknown;
   prefix?: unknown;
+  replayOf?: unknown;
 }
 
 export interface NewContacts {
@@ -267,6 +270,8 @@ export interface DeliveryExtra {
   status?: RecordStatus;
   /** One id for the webhook and for each copy and new try of it. */
   deliveryId?: string;
+  /** The text of the timeline, when it is not the text of the message. */
+  label?: string;
   /** The event name of a Kapso webhook. */
   event?: string;
 }
@@ -276,6 +281,61 @@ export interface WebhookRequest {
   url: string;
   headers: Record<string, string>;
   body: string;
+}
+
+// ---- The timeline ----
+
+/** A message that is new or different, or, with no message, a contact that was removed. */
+export interface ChatChange {
+  contact: string;
+  name?: string;
+  message?: MessageRecord;
+}
+
+/** One webhook of the sandbox, or one API call of the app. */
+export interface TimelineEntry {
+  /** The place in the timeline: 1, 2, 3 ... */
+  n: number;
+  /** Goes up with each change of the timeline. */
+  rev: number;
+  /** The clock of the sandbox. */
+  at: number;
+  /** The real time. A move of the clock of the sandbox does not change it. */
+  realAt: number;
+  dir: "webhook" | "api";
+  kind: WebhookKind | "request";
+  /** The number of the contact, when the request is about one. */
+  contact: string | null;
+  label: string;
+  method: string;
+  url: string;
+  /** The headers with no secret in them. */
+  headers: Record<string, string>;
+  request: Json;
+  /** 0: no answer. null: the answer did not come yet. */
+  status: number | null;
+  response: Json;
+  error: string | null;
+  ms: number;
+  fault: string | null;
+  /** The messages that changed at this request, up to the next one. */
+  changes: ChatChange[];
+}
+
+export type TraceChats = Record<string, { name: string; messages: MessageRecord[] }>;
+
+/** The timeline in a session file. `base`: the chats before the first entry. */
+export interface Trace {
+  base: TraceChats;
+  entries: TimelineEntry[];
+}
+
+/** What `GET /api/timeline` gives. `id` is a different one after a reset. */
+export interface TimelineView {
+  id: string;
+  rev: number;
+  base?: TraceChats;
+  entries: TimelineEntry[];
 }
 
 // ---- Configuration ----
@@ -582,12 +642,20 @@ export interface Session {
   masks?: Mask[];
   contacts?: SessionContact[];
   steps: SessionStep[];
+  /** True when the record is so long that its first steps are gone. */
+  cut?: boolean;
+  /** The requests of the record. A replay does not use them. */
+  trace?: Trace;
 }
 
 export interface ReplayOptions {
   timeoutMs?: number;
   settleMs?: number;
   pace?: "answers" | "recorded";
+  /** Only these contacts of the session: a number, a name or a key. */
+  contacts?: string[];
+  /** True: a new contact with a new number for each contact of the session. The app has no memory of it. */
+  newContacts?: boolean;
 }
 
 export interface Difference {
@@ -605,6 +673,8 @@ export interface ReplayReport {
   compared: number;
   differences: Difference[];
   ms: number;
+  /** The contacts that did the actions. */
+  contacts: Array<{ name: string; waId: string }>;
 }
 
 // ---- The state view and the sandbox ----
@@ -700,4 +770,10 @@ export interface Sandbox {
   startRecording: () => boolean;
   stopRecording: () => Session | null;
   replay: (session: Session, options?: ReplayOptions) => Promise<ReplayReport>;
+  /** The webhooks and the API calls in order. `since`: only the entries that changed after this `rev`. */
+  timeline: (since?: number) => TimelineView;
+  /** What the sandbox recorded since its start or its last reset, with the requests: of all contacts, or of one number. */
+  session: (waId?: string) => Session;
+  /** Sends the webhook `n` of the timeline again, with the same bytes. */
+  resend: (n: number) => Promise<Delivery>;
 }

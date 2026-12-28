@@ -47,7 +47,7 @@ For Twilio, 360dialog or Kapso in place of Meta, add `--provider`: see [Other pr
 ## What it does
 
 - **Fake contacts.** Write to your bot as each one: text, button taps, picks from a list, media, reactions, locations.
-- **Signed webhooks**, with a panel that shows each delivery and the answer of your app.
+- **Signed webhooks**, and a timeline of each webhook and each API call. Go back to a moment, replay one chat or all, save it to a file.
 - **The rules of the API.** The 24-hour window, the message statuses, and a warning on a request that the
   documents do not allow.
 - **Faults on purpose.** Webhooks that arrive two times, late or in the wrong order, and errors of the Graph API.
@@ -72,7 +72,7 @@ For Twilio, 360dialog or Kapso in place of Meta, add `--provider`: see [Other pr
 ## Limits
 
 - The coverage is partial. [docs/COVERAGE.md](docs/COVERAGE.md) lists each payload.
-- The page and the prices use the concepts of Meta for each provider. The Webhooks panel does not show the body of a webhook.
+- The page and the prices use the concepts of Meta for each provider.
 - The authors wrote the payloads from the public documents. They did not compare them with captures
   from Meta. Test with a real number before a release.
 - With no token, the sandbox accepts each request with no check of the caller. It listens on `127.0.0.1` only. The control
@@ -80,7 +80,7 @@ For Twilio, 360dialog or Kapso in place of Meta, add `--provider`: see [Other pr
 - The fake voice note is a WAV file. A real voice note is `audio/ogg` with the opus codec.
 - Contacts have a phone number only. The sandbox does not send the business-scoped user id of the newer webhooks.
 - A template shows its name and its values. The sandbox does not know the text of a template.
-- With autosave off, all state is in memory, and a restart deletes it.
+- With autosave off, all state is in memory, and a restart deletes it. The timeline is always in memory: save it to a file to keep it.
 
 ## Contributions
 

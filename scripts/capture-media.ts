@@ -138,7 +138,8 @@ if (only === "all" || only === "pictures") {
   await shot("desk", 1440, 580);
 
   await page.locator("#b-log").click();
-  await shot("webhooks", 1760, 580);
+  await page.locator(".tl.api").last().click();
+  await shot("timeline", 1760, 580);
   await page.locator("#b-log").click();
 
   await page.locator("#b-list").click();

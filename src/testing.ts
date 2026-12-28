@@ -132,6 +132,10 @@ export async function startSandbox(options: StartOptions = {}) {
       const report = await sandbox.replay(typeof session === "string" ? JSON.parse(readFileSync(session, "utf8")) : session, options);
       return { ...report, text: formatReport(report) };
     },
+    /** All that the sandbox recorded, with the webhooks and the API calls, for a file or for `replay`. `waId`: only this contact. */
+    session: (waId?: string) => sandbox.session(waId),
+    /** The webhooks and the API calls in order, each with its body and its answer. */
+    get timeline() { return sandbox.timeline().entries; },
     /** The webhooks that the sandbox sent, oldest first: { at, kind, status, error, ms, fault }. */
     get deliveries() { return sandbox.snapshot().deliveries; },
     stop: () => new Promise<Error | undefined>((resolve) => { sandbox.server.closeAllConnections?.(); sandbox.server.close(resolve); }),

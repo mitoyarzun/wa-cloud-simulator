@@ -172,11 +172,40 @@ body.nodock{grid-template-rows:auto minmax(0,1fr)}
 /* The webhook log, the menus, the messages of the page */
 /* The webhook panel takes its own column: it pushes the desk, it does not cover it. */
 #log{grid-column:2;grid-row:1/-1;width:0;overflow:hidden;background:var(--bar);font-size:12.5px;transition:width .22s cubic-bezier(.3,.7,.2,1)}
-#log.on{width:min(340px,40vw);border-left:1px solid var(--line);overflow:auto}
+#log.on{width:min(430px,44vw);border-left:1px solid var(--line);overflow:auto}
 #log>*{margin-left:14px;margin-right:14px;min-width:200px}
 #log h2{padding-top:12px}
 body.big #log{display:none}
-#log h2{font-size:14px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center}
+.tl-tools{position:sticky;top:0;z-index:1;background:var(--bar);padding-bottom:8px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.tl-tools label{display:flex;gap:8px;align-items:center;color:var(--muted)}
+.tl-tools select{flex:1;min-width:0;border:1px solid var(--line);border-radius:7px;padding:4px 6px;background:var(--bar);color:var(--ink);font-size:13px}
+.tl-step,.tl-acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#tl-speed{flex:none}
+#tl-pos{flex:1;min-height:26px;line-height:26px;font-variant-numeric:tabular-nums}
+#tl-next .ic{margin:0 0 0 5px}
+.btn:disabled{opacity:.45;cursor:default}
+.tl{display:grid;grid-template-columns:auto 14px minmax(0,1fr) auto;gap:7px;align-items:baseline;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:6px 5px;font-variant-numeric:tabular-nums}
+.tl{scroll-margin-top:130px}
+.tl:hover{background:var(--desk)}
+.tl.on{background:var(--desk);box-shadow:inset 3px 0 0 var(--accent)}
+.tl.later{opacity:.5}
+.tl .t{color:var(--muted)}
+.tl .dir{color:var(--muted);font-weight:700}
+.tl.api .dir{color:var(--accent)}
+.tl .what{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl .what b{font-weight:600}
+.tl.quiet .what{color:var(--muted)}
+.tl .st{color:var(--muted);white-space:nowrap}
+.tl.bad .st{color:var(--bad)}
+.tl-more{padding:8px 5px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.tl-more h3{font-size:12px;margin:4px 0 0;font-weight:650}
+.tl-more pre{margin:0;padding:8px;background:var(--desk);border-radius:7px;font-size:11.5px;max-height:300px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.tl-more .btn{align-self:flex-start}
+/* A moment of the past: the chats are for reading only. */
+body.past #desk{box-shadow:inset 0 0 0 3px var(--accent)}
+body.past .comp,body.past .m .act{display:none}
+body.past .m .btns button{pointer-events:none}
+#log h2{font-size:14px;margin:0 14px 8px;display:flex;justify-content:space-between;align-items:center}
 .row{border-bottom:1px solid var(--line);padding:5px 0;overflow-wrap:anywhere}
 .pop{position:fixed;z-index:9500;background:var(--bar);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow);padding:4px;display:flex;flex-direction:column;min-width:170px}
 .pop button{background:none;border:0;border-radius:6px;padding:7px 10px;text-align:left}
@@ -239,7 +268,7 @@ a.stat:hover { text-decoration-style: solid; }
   <button class="btn" id="b-phone" aria-pressed="true" title="List view: show the chat as a phone screen, or let it fill the space">Phone</button>
   <button class="btn" id="b-arr" title="Put the open windows back on the grid, each with its first size">Arrange</button>
   <button class="btn" id="b-big">Big screen</button>
-  <button class="btn" id="b-log">Webhooks</button>
+  <button class="btn" id="b-log" title="Each webhook and each API call of your app, in order. Go back to a moment, replay, save"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 8a5.9 5.9 0 1 0 1.9-4.3L2 5.6M2 2.2v3.4h3.4M8 4.8V8l2.3 1.5"/></svg>Timeline</button>
   <button class="btn" id="b-tools" title="Faults, the clock, autopilot, record and replay, prices">Tools</button>
   <span class="seg" role="group" aria-label="Colors">
     <button class="btn small" id="t-auto" title="Colors of the system">Auto</button>
@@ -265,7 +294,30 @@ a.stat:hover { text-decoration-style: solid; }
   <button class="btn" id="b-minall" title="Send all windows to this bar">Close all</button>
 </nav>
 
-<aside id="log" aria-label="Webhooks"></aside>
+<aside id="log" aria-label="Timeline">
+  <h2>Timeline <button class="btn" id="tl-x">Close</button></h2>
+  <div class="tl-tools">
+    <label>Show <select id="tl-who" aria-label="Chats of the timeline"></select></label>
+    <div class="tl-step">
+      <button class="btn small" id="tl-prev" title="Go back in time, one request (left arrow)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M7.5 3.5v9L2 8zM14 3.5v9L8.5 8z" fill="currentColor"/></svg>Rewind</button>
+      <button class="btn small" id="tl-play"></button>
+      <button class="btn small" id="tl-next" title="Forward in time, one request (right arrow)">Forward<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5v9L7.5 8zM8.5 3.5v9L14 8z" fill="currentColor"/></svg></button>
+      <select id="tl-speed" title="Speed of Play" aria-label="Speed of Play"><option value="0.1">0.1x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="5">5x</option><option value="10">10x</option></select>
+    </div>
+    <div class="tl-step">
+      <span id="tl-pos"></span>
+      <button class="btn small" id="tl-live">Back to now</button>
+    </div>
+    <div class="tl-acts">
+      <button class="btn small" id="tl-replay"></button>
+      <button class="btn small" id="tl-save" title="Save the chats and the requests to a file. The file has the texts, the names and the numbers. It has no access token.">Save</button>
+      <button class="btn small" id="tl-open" title="Open a saved file and go through its requests">Open a file</button>
+      <input id="tl-file" type="file" accept="application/json,.json" hidden>
+    </div>
+    <pre class="report" id="tl-report" hidden></pre>
+  </div>
+  <div id="tl-list"></div>
+</aside>
 <button class="btn" id="exit" hidden>Exit big screen (Esc)</button>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 

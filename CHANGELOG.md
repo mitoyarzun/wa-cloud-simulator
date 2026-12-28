@@ -3,6 +3,23 @@
 Each version of the package has a section here, with the newest version first. A test fails when the version
 in `package.json` has no section, so add the section in the same commit as the new version number.
 
+## 0.6.0 (not released)
+
+### New
+
+- **The Timeline**, in place of the Webhooks panel: each webhook and each API call of your app, in order, with the
+  headers, the body and the answer. The sandbox records them all the time. Step back, and the chats show how they were
+  at that moment. "Play" shows the requests in the pace that they had, slower (0.1x, 0.5x) or faster (up to 10x). It does not show
+  access tokens.
+- Replay of all chats, or of one, from the Timeline. The replay uses new contacts with new numbers, so that your app
+  does not know them.
+- "Send again" on a webhook: the same bytes and the same signature.
+- "Save" puts the chats and the requests in one session file, and "Open a file" shows them again. A session file of an
+  older version still replays.
+- `replay --contact <who>` and `replay --new-contacts` on the command line, and the options `contacts` and `newContacts`
+  of `replay`. The report has the `contacts` that did the actions.
+- `session()` and `timeline` in the test library, and `/api/timeline` in the control API.
+
 ## 0.5.0 (2026-12-25)
 
 ### New

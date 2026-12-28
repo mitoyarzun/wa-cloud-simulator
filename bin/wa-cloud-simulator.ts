@@ -16,8 +16,8 @@ import { providerOf } from "../src/providers/index.js";
 import { formatReport } from "../src/session.js";
 
 /** The options of a new sandbox. Those in FLAGS have no value. "url" and "start" are for the command mcp. */
-const FLAGS = ["strict", "autosave", "no-autosave"];
-const VALUES = ["port", "provider", "webhook-url", "app-secret", "status-url", "sign-base", "account-sid", "phone-number-id", "display-number", "window-hours", "concurrency", "number-prefix", "names", "allow-host", "token", "data", "timeout"];
+const FLAGS = ["new-contacts", "strict", "autosave", "no-autosave"];
+const VALUES = ["contact", "port", "provider", "webhook-url", "app-secret", "status-url", "sign-base", "account-sid", "phone-number-id", "display-number", "window-hours", "concurrency", "number-prefix", "names", "allow-host", "token", "data", "timeout"];
 const MCP_FLAGS = ["start", "json"], MCP_VALUES = ["url"];
 
 const HELP = `wa-cloud-simulator: a local stand-in for the WhatsApp Cloud API, with fake contacts.
@@ -63,6 +63,8 @@ Usage: wa-cloud-simulator [options]
   --autosave / --no-autosave  Save each change to that file, or do not. Default: as the checkbox
                           of the page was at the last run. The first run does not save.
   --timeout <ms>          replay: the longest wait for a message of the business. Default 10000.
+  --contact <who>         replay: only this contact of the file, by its number or its name.
+  --new-contacts          replay: use new contacts with new numbers, that your app does not know.
   --help
 
 `;
@@ -218,7 +220,11 @@ if (args[0] === "replay") {
   }
   const session = JSON.parse(readFileSync(args[1], "utf8"));
   sandbox.server.listen(port, "127.0.0.1", async () => {
-    const report = await sandbox.replay(session, { timeoutMs: Number(option("--timeout", "WACS_TIMEOUT") ?? 10_000) });
+    const report = await sandbox.replay(session, {
+      timeoutMs: Number(option("--timeout", "WACS_TIMEOUT") ?? 10_000),
+      newContacts: args.includes("--new-contacts"),
+      contacts: args.some((a) => /^--contact(=|$)/.test(a)) ? [option("--contact", "") ?? ""] : undefined,
+    }).catch((error: Error) => stop(error.message));
     process.stdout.write(formatReport(report) + "\n");
     process.exit(report.ok ? 0 : 1);
   });

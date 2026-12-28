@@ -1,7 +1,7 @@
 // A session file: the actions of the contacts, and the messages of the business that came between them.
 // A replay does the same actions again and reports each message of the business that is different.
 
-import type { Action, Difference, ErrorLike, Mask, MessageRecord, ReplayOptions, ReplayReport, Sandbox, Session, Shape } from "./types.js";
+import type { Action, Difference, ErrorLike, Mask, MessageRecord, ReplayOptions, ReplayReport, Sandbox, Session, SessionStep, Shape } from "./types.js";
 
 export const SESSION_FORMAT = "wa-cloud-simulator/session";
 
@@ -87,15 +87,37 @@ export async function perform(sandbox: Sandbox, waId: string | null, action: Act
   throw new Error(`Unknown action "${a.type}".`);
 }
 
+/** The part of a session with only these contacts: a number, a name, a part of a name or a key. The clock moves only between their first and last steps. */
+export function selectContacts(session: Session, who: readonly string[]): Session {
+  const all = session.contacts ?? [];
+  const keys = new Set(who.map((w) => {
+    const digits = w.replace(/^\+/, "");
+    const found = all.find((c) => c.key === w || c.waId === digits) ?? all.find((c) => c.name.toLowerCase() === w.toLowerCase()) ?? all.find((c) => w !== "" && c.name.toLowerCase().includes(w.toLowerCase()));
+    if (!found) throw new Error(`The session has no contact "${w}". It has: ${all.map((c) => c.name || c.waId).join(", ") || "none"}.`);
+    return found.key;
+  }));
+  const mine = (s: SessionStep) => s.contact !== undefined && keys.has(s.contact);
+  const first = session.steps.findIndex(mine), last = session.steps.findLastIndex(mine);
+  const steps = first < 0 ? [] : session.steps.slice(first, last + 1).filter((s) => s.contact === undefined || mine(s));
+  const start = steps[0]?.at ?? 0;
+  return { ...session, contacts: all.filter((c) => keys.has(c.key)), steps: steps.map((s) => ({ ...s, at: s.at - start })) };
+}
+
+/** A start for a new number that is like `waId`: the same country, and the same length where that is possible. */
+const startLike = (waId: string) => (waId.startsWith("1") ? waId.slice(0, 4) : waId.slice(0, Math.max(1, waId.length - 8)));
+
 /**
  * Runs a session against the app under test. `options`:
  * - timeoutMs: the longest wait for a message of the business. Default 10000.
  * - settleMs: the wait at the end for a message that the record does not have. Default 400.
  * - pace: "answers" (default) does each action as soon as the expected messages are there. "recorded" keeps the pauses of the record.
- * The result: { ok, steps, compared, differences: [{ step, contact, kind, expected?, got?, message? }], ms }.
+ * - contacts: only these contacts of the session. Default: all.
+ * - newContacts: true makes a new contact, with a new number, for each contact of the session.
+ * The result: { ok, steps, compared, differences: [{ step, contact, kind, expected?, got?, message? }], ms, contacts }.
  */
-export async function replay(sandbox: Sandbox, session: Session, options: ReplayOptions = {}): Promise<ReplayReport> {
-  if (!session || session.format !== SESSION_FORMAT || !Array.isArray(session.steps)) throw new Error("This is not a session file of wa-cloud-simulator.");
+export async function replay(sandbox: Sandbox, given: Session, options: ReplayOptions = {}): Promise<ReplayReport> {
+  if (!given || given.format !== SESSION_FORMAT || !Array.isArray(given.steps)) throw new Error("This is not a session file of wa-cloud-simulator.");
+  const session = Array.isArray(options.contacts) && options.contacts.length > 0 ? selectContacts(given, options.contacts.map(String)) : given;
   const timeoutMs = Number(options.timeoutMs ?? 10_000);
   const settleMs = Number(options.settleMs ?? 400);
   const masks = compile(session.masks ?? DEFAULT_MASKS);
@@ -104,7 +126,9 @@ export async function replay(sandbox: Sandbox, session: Session, options: Replay
   const outs = (key: string) => sandbox.contact(ids.get(key))!.messages.filter((m) => m.dir === "out");
 
   for (const c of session.contacts ?? []) {
-    const contact = sandbox.contact(c.waId) ?? sandbox.addContact({ name: c.name, waId: c.waId });
+    const contact = options.newContacts
+      ? sandbox.addContact({ name: c.name, prefix: startLike(c.waId), replayOf: c.waId })
+      : sandbox.contact(c.waId) ?? sandbox.addContact({ name: c.name, waId: c.waId });
     ids.set(c.key, contact.waId);
     names.set(c.key, c.name || contact.name);
     cursor.set(c.key, outs(c.key).length);
@@ -153,7 +177,7 @@ export async function replay(sandbox: Sandbox, session: Session, options: Replay
     }
   }
   for (const k of ids.keys()) await settle(k, true);
-  return { ok: differences.length === 0, steps: session.steps.length, compared, differences, ms: Date.now() - started };
+  return { ok: differences.length === 0, steps: session.steps.length, compared, differences, ms: Date.now() - started, contacts: [...ids].map(([key, waId]) => ({ name: names.get(key)!, waId })) };
 }
 
 /** The result of a replay as text. */

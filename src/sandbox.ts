@@ -15,12 +15,13 @@ import { CATEGORIES, CHECKED, GRAPH_VERSION, LIMITS, isCategory } from "./meta.j
 import { providerOf } from "./providers/index.js";
 import { graphError } from "./providers/meta.js";
 import { ROOT } from "./root.js";
-import { DEFAULT_MASKS, SESSION_FORMAT, replay, shapeOf } from "./session.js";
+import { DEFAULT_MASKS, SESSION_FORMAT, replay, selectContacts, shapeOf } from "./session.js";
+import { TIMELINE_LIMIT, createTimeline, describe, readable, safeHeaders, safeUrl } from "./timeline.js";
 import type {
   Action, Auto, AutoInput, AutoManyInput, BusinessMessageInput, Config, Contact, ContactFlags, ContactMessage, Delivery, DeliveryExtra,
   ErrorLike, Faults, FaultsInput, FetchLike, IdHint, InboundEvent, Json, MediaFile, MessageRecord, MessageView, NewContact, NewContacts, PriceRow,
   Prices, PricesInput, ProviderContext, RecordStatus, ReplayOptions, Sandbox, SandboxOptions, SandboxState, Session, SessionContact, SessionStep, Shape,
-  StatusReason, WebhookKind,
+  StatusReason, WebhookKind, WebhookRequest,
 } from "./types.js";
 
 export type { Sandbox, SandboxOptions } from "./types.js";
@@ -41,6 +42,24 @@ interface Recording {
   /** The key of each number in the session file. */
   keys: Map<string, string>;
   contacts: SessionContact[];
+  /** The number in the last key. */
+  lastKey: number;
+  /** The bytes of the media files in the steps, in Base64. */
+  dataSize: number;
+  /** True when the first steps are gone. */
+  cut: boolean;
+}
+
+/** The limits of the record that is always on. */
+const HISTORY_STEPS = 5000;
+const HISTORY_DATA = 20_000_000;
+
+/** What `resend` needs to send a webhook again. It can have a secret in it, so it never leaves the sandbox. */
+interface SentWebhook {
+  kind: WebhookKind;
+  payload: Json;
+  extra: DeliveryExtra;
+  request: WebhookRequest;
 }
 
 /** The names of this computer in a Host header. */
@@ -163,6 +182,12 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
   const versions = new Set<string>();
   /** The steps of the session in record, or null. */
   let recording: Recording | null = null;
+  const newRecording = (): Recording => ({ startedAt: cfg.realNow(), steps: [], keys: new Map(), contacts: [], lastKey: 0, dataSize: 0, cut: false });
+  /** The record that is always on, from the start or the last reset. */
+  let history = newRecording();
+  const timeline = createTimeline((waId) => state.contacts[waId]);
+  /** The webhooks of the timeline, by their place in it. */
+  const sent = new Map<number, SentWebhook>();
   /** Media bytes stay in memory. They are not saved to the data file. */
   const media = new Map<string, MediaFile>();
   const listeners = new Set<() => void>();
@@ -182,6 +207,9 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
       // A damaged file starts an empty sandbox. The next save replaces it.
     }
   }
+
+  // The chats of the data file are from before the timeline.
+  for (const id of Object.keys(state.contacts)) timeline.capture(id);
 
   /** True while each change goes to the data file. */
   let saving = Boolean(cfg.dataFile) && (options.autosave ?? loaded !== false);
@@ -307,6 +335,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
       blocked: false,
       noAccount: false,
       auto: null,
+      ...(input.replayOf ? { replayOf: digits(input.replayOf) } : {}),
     };
     state.order.push(waId);
     changed();
@@ -339,6 +368,14 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     if (!state.contacts[waId]) return false;
     delete state.contacts[waId];
     state.order = state.order.filter((id) => id !== waId);
+    timeline.forget(waId);
+    // The record that is always on has only the contacts that exist.
+    const key = history.keys.get(waId);
+    if (key) {
+      history.keys.delete(waId);
+      history.contacts = history.contacts.filter((c) => c.key !== key);
+      history.steps = history.steps.filter((s) => s.contact !== key);
+    }
     changed();
     return true;
   }
@@ -349,6 +386,9 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     if (saving) rmSync(mediaDir!, { recursive: true, force: true });
     clockOffset = 0;
     recording = null;
+    history = newRecording();
+    timeline.clear();
+    sent.clear();
     changed();
   }
 
@@ -386,6 +426,36 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     changed();
   }
 
+  /** Reads the start of an answer. The webhook does not wait for it: an app can keep its answer open. */
+  function startOf(res: Response, got: (text: string) => void) {
+    (async () => {
+      const reader = res.body?.getReader?.();
+      if (!reader) return;
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      const timer = setTimeout(() => reader.cancel().catch(() => {}), 1000);
+      timer.unref?.();
+      while (size < 4000) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        size += value.length;
+      }
+      clearTimeout(timer);
+      reader.cancel().catch(() => {});
+      if (size > 0) got(Buffer.concat(chunks).toString("utf8"));
+    })().catch(() => {
+      // The app closed the connection. The status is in the timeline.
+    });
+  }
+
+  /** Sends one webhook of the timeline again, with the same bytes and the same signature. */
+  async function resend(n: number): Promise<Delivery> {
+    const old = sent.get(Number(n));
+    if (!old) throw new Error(`The timeline has no webhook ${n}.`);
+    return post(old.kind, old.payload, "sent again", old.extra, old.request);
+  }
+
   /**
    * One webhook, with the faults that are on: a pause, a second copy, new tries after a failure.
    * `extra` goes to the provider with the payload: the contact and the message that the webhook is about.
@@ -411,24 +481,43 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     return entry;
   }
 
-  async function post(kind: WebhookKind, payload: Json, fault: string | null, extra: DeliveryExtra): Promise<Delivery> {
+  /** `copy`: the bytes of an earlier webhook, to send it again as it was. */
+  async function post(kind: WebhookKind, payload: Json, fault: string | null, extra: DeliveryExtra, copy?: WebhookRequest): Promise<Delivery> {
     await takeSlot();
-    const request = provider.request(ctx, kind, payload, extra);
+    const request = copy ?? provider.request(ctx, kind, payload, extra);
+    const { entry: item } = timeline.add({
+      at: cfg.now(), realAt: cfg.realNow(), dir: "webhook", kind, contact: extra.contact?.waId ?? null,
+      label: extra.label ?? (kind === "status" ? `status: ${extra.status ?? "unknown"}` : extra.record ? describe(extra.record) : kind),
+      method: "POST", url: safeUrl(request.url, true), headers: safeHeaders(request.headers), request: readable(request.body, request.headers["content-type"]),
+      status: null, response: null, error: null, ms: 0, fault,
+    });
+    sent.set(item.n, { kind, payload, extra, request });
+    sent.delete(item.n - TIMELINE_LIMIT);
+    changed();
     const entry: Delivery = { at: cfg.now(), kind, status: 0, error: null, ms: 0, fault, payload };
     const started = Date.now();
     try {
       const res = await cfg.fetch(request.url, { method: "POST", headers: request.headers, body: request.body });
       entry.status = res.status;
-      if (!provider.accepted(res.status)) entry.error = (await res.text()).slice(0, 300) || `status ${res.status}`;
+      const type = res.headers?.get("content-type");
+      if (!provider.accepted(res.status)) {
+        const text = await res.text();
+        timeline.update(item, { response: readable(text, type) });
+        entry.error = text.slice(0, 300) || `status ${res.status}`;
+      }
       // Some providers take the answer of the app as its next message. A copy of a webhook must not send it again.
-      else if (provider.answer && fault !== "duplicate") entry.error = (await provider.answer(ctx, kind, res, extra)) || null;
-      else await res.body?.cancel?.();
+      else if (provider.answer && fault !== "duplicate" && !copy) {
+        startOf(res.clone(), (text) => timeline.update(item, { response: readable(text, type) }));
+        entry.error = (await provider.answer(ctx, kind, res, extra)) || null;
+      } else startOf(res, (text) => { timeline.update(item, { response: readable(text, type) }); changed(); });
     } catch (error) {
       const e = error as ErrorLike;
       entry.error = `No answer from ${request.url}: ${e?.cause?.code ?? e?.message ?? error}`;
     }
     freeSlot();
     entry.ms = Date.now() - started;
+    timeline.update(item, { status: entry.status, error: entry.error, ms: entry.ms });
+    timeline.capture(item.contact);
     state.deliveries.push(entry);
     if (state.deliveries.length > 200) state.deliveries.splice(0, state.deliveries.length - 200);
     changed();
@@ -498,18 +587,33 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
   // ---- The record of a session ----
 
   function note(waId: string | null, step: { do: Action } | { expect: Shape }) {
-    if (!recording) return;
+    if (recording) addStep(recording, waId, step);
+    const data = "do" in step ? step.do.data : undefined;
+    if (data && history.dataSize + data.length > HISTORY_DATA) {
+      // Too many files: the step keeps the size of the file, and a replay sends a file with other bytes.
+      const { data: _, ...rest } = (step as { do: Action }).do;
+      addStep(history, waId, { do: rest });
+    } else {
+      history.dataSize += data?.length ?? 0;
+      addStep(history, waId, step);
+    }
+    if (history.steps.length > HISTORY_STEPS) {
+      history.dataSize -= history.steps.shift()!.do?.data?.length ?? 0;
+      history.cut = true;
+    }
+    changed();
+  }
+  function addStep(to: Recording, waId: string | null, step: { do: Action } | { expect: Shape }) {
     let key: string | null | undefined = null;
     if (waId) {
-      key = recording.keys.get(waId);
+      key = to.keys.get(waId);
       if (!key) {
-        key = `c${recording.keys.size + 1}`;
-        recording.keys.set(waId, key);
-        recording.contacts.push({ key, name: state.contacts[waId]?.name ?? "", waId });
+        key = `c${(to.lastKey += 1)}`;
+        to.keys.set(waId, key);
+        to.contacts.push({ key, name: state.contacts[waId]?.name ?? "", waId });
       }
     }
-    recording.steps.push({ at: cfg.realNow() - recording.startedAt, ...(key ? { contact: key } : {}), ...step });
-    changed();
+    to.steps.push({ at: cfg.realNow() - to.startedAt, ...(key ? { contact: key } : {}), ...step });
   }
   /** How many messages of the same direction came after this one. 0: it is the last one. */
   function backOf(contact: Contact, id: string, dir: "in" | "out"): number {
@@ -518,13 +622,22 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     return i < 0 ? 0 : list.length - 1 - i;
   }
   function startRecording() {
-    recording = { startedAt: cfg.realNow(), steps: [], keys: new Map(), contacts: [] };
+    recording = newRecording();
     changed();
     return true;
   }
+  const sessionOf = (from: Recording): Session => ({ format: SESSION_FORMAT, version: 1, graphVersion: GRAPH_VERSION, recordedAt: new Date(from.startedAt).toISOString(), masks: DEFAULT_MASKS, contacts: from.contacts, steps: from.steps, ...(from.cut ? { cut: true } : {}) });
+  /** The record that is always on, with its requests. With no number: all contacts but those that a replay made. */
+  function session(waId?: string): Session {
+    const all = sessionOf(history);
+    const one = waId === undefined ? undefined : digits(waId);
+    if (one !== undefined && !history.keys.has(one)) throw new Error("The record has no step of that contact.");
+    const who = one !== undefined ? [one] : history.contacts.filter((c) => !state.contacts[c.waId]?.replayOf).map((c) => c.waId);
+    return { ...selectContacts(all, who), trace: timeline.trace(one) };
+  }
   function stopRecording(): Session | null {
     if (!recording) return null;
-    const session: Session = { format: SESSION_FORMAT, version: 1, graphVersion: GRAPH_VERSION, recordedAt: new Date(recording.startedAt).toISOString(), masks: DEFAULT_MASKS, contacts: recording.contacts, steps: recording.steps };
+    const session = sessionOf(recording);
     recording = null;
     changed();
     return session;
@@ -623,8 +736,9 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     if (inChat) contact.messages.push(record);
     contact.lastInboundAt = cfg.now();
     changed();
-    const delivery = await deliver("message", payload, { contact, record });
+    const delivery = await deliver("message", payload, { contact, record, ...(event.target ? { label: event.emoji ? `reaction ${event.emoji}` : "reaction removed" } : {}) });
     record.webhook = delivery.error ? { ok: false, error: delivery.error, status: delivery.status } : { ok: true };
+    timeline.capture(waId);
     changed();
     return record;
   }
@@ -913,6 +1027,8 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
 
   // ---- HTTP ----
 
+  /** The API calls that go to the timeline, with their bodies. */
+  const watched = new WeakMap<IncomingMessage, Buffer | null>();
   function readBody(req: IncomingMessage, max = MAX_BODY): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
@@ -926,9 +1042,52 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
         }
         chunks.push(chunk);
       });
-      req.on("end", () => resolve(Buffer.concat(chunks)));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks);
+        if (watched.has(req)) watched.set(req, body);
+        resolve(body);
+      });
       req.on("error", reject);
     });
+  }
+
+  /** The number of the contact that an API call is about, or null. */
+  function contactOfCall(body: Json, path: string): string | null {
+    const fields = body && typeof body === "object" ? body : {};
+    const to = digits(fields.to ?? fields.To);
+    if (to) return to;
+    // The id of a message or of a media file: in the body, or a part of the path.
+    const ids = new Set([fields.message_id, fields.messageId, ...path.split("/").map((part) => part.replace(/\.json$/, ""))].filter(Boolean).map(String));
+    return Object.values(state.contacts).find((c) => c.messages.some((m) => ids.has(m.id) || (m.media?.id !== undefined && ids.has(m.media.id))))?.waId ?? null;
+  }
+  /** Puts an API call into the timeline when its answer goes out. Gives the function that stops the watch. */
+  function watch(req: IncomingMessage, res: ServerResponse, path: string): () => void {
+    const started = Date.now();
+    const { writeHead, end } = res;
+    let type: unknown;
+    watched.set(req, null);
+    const stop = () => { watched.delete(req); res.writeHead = writeHead; res.end = end; };
+    res.writeHead = ((status: number, headers?: Record<string, unknown>) => {
+      type = headers?.["content-type"];
+      return Reflect.apply(writeHead, res, [status, headers]);
+    }) as typeof res.writeHead;
+    res.end = ((chunk?: string | Buffer) => {
+      const request = readable(watched.get(req), req.headers["content-type"]);
+      stop();
+      const method = req.method ?? "GET";
+      const { entry, fresh } = timeline.add({
+        at: cfg.now(), realAt: cfg.realNow(), dir: "api", kind: "request", contact: contactOfCall(request, path), label: `${method} ${path}`,
+        method, url: safeUrl(req.url ?? "/"), headers: safeHeaders(req.headers), request,
+        status: res.statusCode, response: readable(chunk, type), error: null, ms: Date.now() - started, fault: null,
+      });
+      const made = fresh.findLast((m) => m.dir === "out");
+      if (made) timeline.update(entry, { label: describe(made), error: made.error ?? null });
+      else if (res.statusCode < 300 && request?.reaction) timeline.update(entry, { label: `reaction ${request.reaction.emoji ?? ""}`.trim() });
+      else if (res.statusCode < 300 && request?.status === "read") timeline.update(entry, { label: request.typing_indicator ? "read, and typing" : "read" });
+      changed();
+      return Reflect.apply(end, res, [chunk]);
+    }) as typeof res.end;
+    return stop;
   }
 
   function send(res: ServerResponse, status: number, json: unknown) {
@@ -980,7 +1139,9 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     }
 
     // The API of the provider, for the app under test.
+    const stopWatch = watch(req, res, path);
     if (await provider.handle(ctx, { req, res, url, path, method })) return;
+    stopWatch();
 
     // A chat link, in the form of wa.me: /<number>?text=<text>. It opens the interface with the text filled in.
     const chat = /^\/(\d{5,15})$/.exec(path);
@@ -996,6 +1157,8 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     if (method === "GET" && file) {
       const found = getMedia(file[1]);
       const until = Number(url.searchParams.get("until"));
+      // Only the app uses an address with an end time.
+      if (until) watch(req, res, path);
       // Meta refuses this download with no access token, and a bot that forgets the header must fail here too.
       if (until && !/^Bearer \S+/.test(req.headers.authorization ?? "")) {
         const out = graphError(401, 190, "Invalid OAuth access token - Cannot parse access token", "The download of a media file needs the same header as GET /<media id>: authorization: Bearer <access token>.");
@@ -1059,6 +1222,18 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     if (path === "/api/auto" && method === "POST") return send(res, 200, { contacts: setAutoMany(await jsonBody(req)) });
     if (path === "/api/recording/start" && method === "POST") return send(res, 200, { ok: startRecording() });
     if (path === "/api/recording/stop" && method === "POST") return send(res, 200, { session: stopRecording() });
+    if (path === "/api/timeline" && method === "GET") return send(res, 200, timeline.view(Number(url.searchParams.get("since")) || 0));
+    if (path === "/api/timeline/session" && method === "GET") return send(res, 200, session(url.searchParams.get("contact") ?? undefined));
+    if (path === "/api/timeline/replay" && method === "POST") {
+      const body = await jsonBody(req);
+      const { trace, ...rest } = session(body.contact ?? undefined);
+      if (rest.steps.length === 0) return send(res, 400, { error: "There is nothing to replay. Write as a contact first." });
+      return send(res, 200, await replay(self, rest, { newContacts: true, ...body.options }));
+    }
+    if (path === "/api/timeline/resend" && method === "POST") {
+      const { payload, ...rest } = await resend((await jsonBody(req)).n);
+      return send(res, 200, rest);
+    }
     if (path === "/api/replay" && method === "POST") {
       const body = await jsonBody(req);
       return send(res, 200, await replay(self, body.session ?? body, body.options ?? {}));
@@ -1153,6 +1328,8 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     },
     advanceClock, resetClock, setAutosave, setNames, flush: writeNow, setFaults, setPrices, setAuto, setAutoMany, startRecording, stopRecording,
     replay: (session: Session, options?: ReplayOptions) => replay(self, session, options),
+    timeline: (since?: number) => structuredClone(timeline.view(since)),
+    session: (waId?: string) => structuredClone(session(waId)), resend,
   };
   return self;
 }
