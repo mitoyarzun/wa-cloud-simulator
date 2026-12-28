@@ -171,6 +171,8 @@ interface ApiEntry {
   n: number;
   rev: number;
   at: number;
+  /** The real time, with no move of the clock of the sandbox. */
+  realAt?: number;
   dir: "webhook" | "api";
   kind: string;
   contact: string | null;

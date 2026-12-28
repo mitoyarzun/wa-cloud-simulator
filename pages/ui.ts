@@ -942,10 +942,52 @@ function goTo(n: number) {
   const more = document.querySelector(".tl-more"), below = more !== null && more.getBoundingClientRect().bottom > $("log").getBoundingClientRect().bottom;
   document.querySelector(".tl.on")?.scrollIntoView({ block: below ? "start" : "nearest" });
 }
+/** Moves one request. Play goes on after a move forward, for example to skip a long pause, and stops after a move back. */
 function move(by: 1 | -1) {
+  if (by < 0) pause();
   const list = shown();
   const next = step === null ? (by < 0 ? list.at(-1) : undefined) : by < 0 ? list.filter((e) => e.n < step!).at(-1) : list.find((e) => e.n > step!);
-  if (next) goTo(next.n);
+  if (!next) return;
+  goTo(next.n);
+  if (play) play.head = timeOf(next);
+}
+
+// Play: the requests in the pace of the record, or faster. `head` is the place in the time of the record.
+let play: { head: number; last: number; timer: number } | null = null;
+let speed = 1;
+/** The real time of a request. A file of an early version has only the clock of the sandbox. */
+const timeOf = (e: ApiEntry) => e.realAt ?? e.at;
+function pause() {
+  if (!play) return;
+  clearTimeout(play.timer);
+  play = null;
+  renderLine();
+}
+function startPlay() {
+  const list = shown();
+  if (list.length === 0) return;
+  // From now, or from the end: play from the start.
+  const from = step === null ? undefined : list.find((e) => e.n >= step!);
+  const first = from && from !== list.at(-1) ? from : list[0];
+  play = { head: timeOf(first), last: performance.now(), timer: 0 };
+  if (first.n !== step) goTo(first.n);
+  else renderLine();
+  tick();
+}
+function tick() {
+  if (!play) return;
+  if (step === null) return pause();
+  const now = performance.now();
+  play.head += (now - play.last) * speed;
+  play.last = now;
+  const rest = shown().filter((e) => e.n > step!);
+  const due = rest.filter((e) => timeOf(e) <= play!.head);
+  if (due.length > 0) goTo(due.at(-1)!.n);
+  const next = rest[due.length];
+  if (!next) return pause();
+  renderPlace();
+  // At least one tick each half second, for the seconds that the panel shows.
+  play.timer = setTimeout(tick, Math.max(0, Math.min(500, (timeOf(next) - play.head) / speed)));
 }
 /** The windows of an opened file and of the sandbox are different ones. */
 function clearWindows() {
@@ -954,6 +996,7 @@ function clearWindows() {
   focused = null;
 }
 function toNow() {
+  pause();
   step = null;
   if (fileLine) {
     fileLine = null;
@@ -1000,7 +1043,7 @@ function lineRow(e: ApiEntry) {
   what.append(...(who ? [el("b", "", who), " "] : []), e.label, e.fault ? ` [${e.fault}]` : "");
   row.append(el("span", "t", seconds(e.at)), el("span", "dir", e.dir === "webhook" ? "→" : "←"), what, el("span", "st", e.status === null ? "…" : e.status === 0 ? "no answer" : String(e.status)));
   row.title = `${e.dir === "webhook" ? "Webhook to your app" : "API call of your app"}: ${e.label}${e.error ? `\n${e.error}` : ""}`;
-  row.onclick = () => (step === e.n ? toNow() : goTo(e.n));
+  row.onclick = () => { pause(); if (step === e.n) toNow(); else goTo(e.n); };
   return row;
 }
 
@@ -1060,8 +1103,14 @@ function renderLine() {
   if (list.length === 0) box.append(el("div", "row stat", "No request yet. Write as a contact."));
   else if (step === null && atEnd) $("log").scrollTop = $("log").scrollHeight;
 
-  const i = list.findIndex((e) => e.n === step);
-  $("tl-pos").textContent = step === null ? `Now · ${list.length} request${list.length === 1 ? "" : "s"}` : i < 0 ? `A different chat · ${list.length} requests` : `Step ${i + 1} of ${list.length}`;
+  renderPlace();
+  const button = $<HTMLButtonElement>("tl-play");
+  if (button.dataset.on !== String(play !== null)) {
+    button.dataset.on = String(play !== null);
+    button.replaceChildren(playIcon(play !== null), play ? "Pause" : "Play");
+    button.title = play ? "Stop at this request" : "Show the requests one after the other, with the pauses that they had. From now or from the last request, it starts at the first one";
+  }
+  button.disabled = list.length === 0;
   $<HTMLButtonElement>("tl-prev").disabled = step === null ? list.length === 0 : !list.some((e) => e.n < step!);
   $<HTMLButtonElement>("tl-next").disabled = step === null || !list.some((e) => e.n > step!);
   // Now: only the way back in time, as the main button.
@@ -1073,6 +1122,30 @@ function renderLine() {
   $("tl-replay").title = "Do the same actions again as new contacts with new numbers, and compare the answers of your app.";
   $("tl-save").hidden = fileLine !== null;
 }
+/** The place in the timeline, and the time to the next request while a long pause plays. */
+function renderPlace() {
+  const list = shown(), i = list.findIndex((e) => e.n === step), next = list.find((e) => e.n > (step ?? 0));
+  const wait = play && next ? (timeOf(next) - play.head) / speed / 1000 : 0;
+  const left = wait < 1.5 ? "" : wait < 90 ? ` · next in ${Math.ceil(wait)} s` : ` · next in ${Math.round(wait / 60)} min`;
+  $("tl-pos").textContent = step === null ? `Now · ${list.length} request${list.length === 1 ? "" : "s"}` : i < 0 ? `A different chat · ${list.length} requests` : `Step ${i + 1} of ${list.length}${left}`;
+}
+function playIcon(on: boolean) {
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "ic");
+  svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", on ? "M4 3h2.5v10H4zM9.5 3H12v10H9.5z" : "M4 2.5v11L13 8z");
+  path.setAttribute("fill", "currentColor");
+  svg.append(path);
+  return svg;
+}
+$("tl-play").onclick = () => (play ? pause() : startPlay());
+$<HTMLSelectElement>("tl-speed").onchange = () => {
+  // The time up to now ran with the old speed.
+  if (play) { const now = performance.now(); play.head += (now - play.last) * speed; play.last = now; clearTimeout(play.timer); }
+  speed = Number($<HTMLSelectElement>("tl-speed").value) || 1;
+  tick();
+};
 $<HTMLSelectElement>("tl-who").onchange = () => { lineWho = $<HTMLSelectElement>("tl-who").value; renderLine(); };
 $("tl-prev").onclick = () => move(-1);
 $("tl-next").onclick = () => move(1);
@@ -1116,6 +1189,7 @@ $<HTMLInputElement>("tl-file").onchange = async () => {
   const input = $<HTMLInputElement>("tl-file"), f = input.files![0];
   if (!f) return;
   input.value = "";
+  pause();
   try {
     const session: ApiSession = JSON.parse(await f.text());
     const trace = session?.trace;

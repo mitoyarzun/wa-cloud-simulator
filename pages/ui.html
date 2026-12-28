@@ -180,7 +180,8 @@ body.big #log{display:none}
 .tl-tools label{display:flex;gap:8px;align-items:center;color:var(--muted)}
 .tl-tools select{flex:1;min-width:0;border:1px solid var(--line);border-radius:7px;padding:4px 6px;background:var(--bar);color:var(--ink);font-size:13px}
 .tl-step,.tl-acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-#tl-pos{flex:1;text-align:center;font-variant-numeric:tabular-nums}
+#tl-speed{flex:none}
+#tl-pos{flex:1;min-height:26px;line-height:26px;font-variant-numeric:tabular-nums}
 #tl-next .ic{margin:0 0 0 5px}
 .btn:disabled{opacity:.45;cursor:default}
 .tl{display:grid;grid-template-columns:auto 14px minmax(0,1fr) auto;gap:7px;align-items:baseline;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:6px 5px;font-variant-numeric:tabular-nums}
@@ -299,8 +300,12 @@ a.stat:hover { text-decoration-style: solid; }
     <label>Show <select id="tl-who" aria-label="Chats of the timeline"></select></label>
     <div class="tl-step">
       <button class="btn small" id="tl-prev" title="Go back in time, one request (left arrow)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M7.5 3.5v9L2 8zM14 3.5v9L8.5 8z" fill="currentColor"/></svg>Rewind</button>
-      <span id="tl-pos" role="status"></span>
+      <button class="btn small" id="tl-play"></button>
       <button class="btn small" id="tl-next" title="Forward in time, one request (right arrow)">Forward<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5v9L7.5 8zM8.5 3.5v9L14 8z" fill="currentColor"/></svg></button>
+      <select id="tl-speed" title="Speed of Play" aria-label="Speed of Play"><option value="1">1x</option><option value="2">2x</option><option value="5">5x</option><option value="10">10x</option></select>
+    </div>
+    <div class="tl-step">
+      <span id="tl-pos"></span>
       <button class="btn small" id="tl-live">Back to now</button>
     </div>
     <div class="tl-acts">

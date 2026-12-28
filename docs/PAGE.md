@@ -74,9 +74,11 @@ Each contact is a small chat window on a desk.
 The sandbox records each webhook (→) and each API call of your app (←) all the time, so a failure that you see is
 already in the record.
 
-- **Go back.** Select "Rewind" or a request. "Rewind" and "Forward", or the arrow keys, move one request. The chats show how they were just after that
-  request, and the request opens with its body and its answer. The chats of the past are for reading only. "Back to
-  now" ends it. Your app does not go back: the sandbox cannot change its memory.
+- **Go back.** Select "Rewind" or a request. "Rewind" and "Forward", or the arrow keys, move one request. The chats show
+  how they were just after that request, and the request opens with its body and its answer. The chats of the past are
+  for reading only. "Back to now" ends it. Your app does not go back: the sandbox cannot change its memory.
+- **Play.** The requests one after the other, with the pauses that they had, at 1x, 2x, 5x or 10x the speed. In a long
+  pause, the panel shows the time to the next request, and "Forward" skips it. A move of the clock takes no time.
 - **One chat.** Select a contact at the top of the panel, or "Timeline of this contact" in the menu of its window.
 - **Replay.** The same actions again, for all chats or for the selected one, with a comparison of the answers. The
   replay makes new contacts with the same names and new numbers, because your app still knows the old ones. A replay

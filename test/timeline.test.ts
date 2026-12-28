@@ -215,6 +215,18 @@ test("Twilio: the answer of the app is in the timeline, and a webhook sent again
   await alice.expectNoReply(50);
 });
 
+test("the real time of a request does not move with the clock of the sandbox", async () => {
+  const { wa } = await withBot();
+  const alice = wa.contact("Alice");
+  await alice.send("one");
+  wa.advance(25);
+  await alice.send("two");
+  await settle();
+  const [first, last] = [wa.timeline[0], wa.timeline.at(-1)!];
+  assert.ok(last.at - first.at >= 25 * 3600_000);
+  assert.ok(last.realAt - first.realAt < 5000);
+});
+
 test("an app that keeps its answer open does not hold the webhook", async () => {
   const wa = await startSandbox({ fetch: async () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode("part")); } })) });
   open.push(wa);

@@ -300,6 +300,8 @@ export interface TimelineEntry {
   rev: number;
   /** The clock of the sandbox. */
   at: number;
+  /** The real time. A move of the clock of the sandbox does not change it. */
+  realAt: number;
   dir: "webhook" | "api";
   kind: WebhookKind | "request";
   /** The number of the contact, when the request is about one. */

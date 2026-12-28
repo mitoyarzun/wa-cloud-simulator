@@ -486,7 +486,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
     await takeSlot();
     const request = copy ?? provider.request(ctx, kind, payload, extra);
     const { entry: item } = timeline.add({
-      at: cfg.now(), dir: "webhook", kind, contact: extra.contact?.waId ?? null,
+      at: cfg.now(), realAt: cfg.realNow(), dir: "webhook", kind, contact: extra.contact?.waId ?? null,
       label: extra.label ?? (kind === "status" ? `status: ${extra.status ?? "unknown"}` : extra.record ? describe(extra.record) : kind),
       method: "POST", url: safeUrl(request.url, true), headers: safeHeaders(request.headers), request: readable(request.body, request.headers["content-type"]),
       status: null, response: null, error: null, ms: 0, fault,
@@ -1076,7 +1076,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
       stop();
       const method = req.method ?? "GET";
       const { entry, fresh } = timeline.add({
-        at: cfg.now(), dir: "api", kind: "request", contact: contactOfCall(request, path), label: `${method} ${path}`,
+        at: cfg.now(), realAt: cfg.realNow(), dir: "api", kind: "request", contact: contactOfCall(request, path), label: `${method} ${path}`,
         method, url: safeUrl(req.url ?? "/"), headers: safeHeaders(req.headers), request,
         status: res.statusCode, response: readable(chunk, type), error: null, ms: Date.now() - started, fault: null,
       });
