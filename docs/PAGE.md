@@ -77,7 +77,7 @@ already in the record.
 - **Go back.** Select "Rewind" or a request. "Rewind" and "Forward", or the arrow keys, move one request. The chats show
   how they were just after that request, and the request opens with its body and its answer. The chats of the past are
   for reading only. "Back to now" ends it. Your app does not go back: the sandbox cannot change its memory.
-- **Play.** The requests one after the other, with the pauses that they had, at 1x, 2x, 5x or 10x the speed. In a long
+- **Play.** The requests one after the other, with the pauses that they had, at 0.1x, 0.5x, 1x, 2x, 5x or 10x the speed. In a long
   pause, the panel shows the time to the next request, and "Forward" skips it. A move of the clock takes no time.
 - **One chat.** Select a contact at the top of the panel, or "Timeline of this contact" in the menu of its window.
 - **Replay.** The same actions again, for all chats or for the selected one, with a comparison of the answers. The

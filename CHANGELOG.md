@@ -9,7 +9,7 @@ in `package.json` has no section, so add the section in the same commit as the n
 
 - **The Timeline**, in place of the Webhooks panel: each webhook and each API call of your app, in order, with the
   headers, the body and the answer. The sandbox records them all the time. Step back, and the chats show how they were
-  at that moment. "Play" shows the requests in the pace that they had, or 2, 5 or 10 times as fast. It does not show
+  at that moment. "Play" shows the requests in the pace that they had, slower (0.1x, 0.5x) or faster (up to 10x). It does not show
   access tokens.
 - Replay of all chats, or of one, from the Timeline. The replay uses new contacts with new numbers, so that your app
   does not know them.
