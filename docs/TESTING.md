@@ -28,7 +28,7 @@ test("a guest books a table", async () => {
 `expectReply` waits for the next message of the business with that text, RegExp or test function. When
 the time is over, the error shows the full chat. A contact also has `sendMedia`, `sendLocation`, `react`,
 `read`, `block`, `closeWindow`, `messages` and `last`. The sandbox object has `advance(hours)`, `faults({...})`,
-`replay(file)` and `deliveries`. With the option `handler`, the webhooks go to a function in the same
+`replay(file)`, `session()`, `timeline` and `deliveries`. With the option `handler`, the webhooks go to a function in the same
 process: `handler: (request) => app.fetch(request)`.
 
 With `strict: true`, a send request that breaks a documented limit gets error 100 and no message: a text that is too
@@ -75,6 +75,16 @@ The default masks hide long tokens, numbers with 4 or more digits, and times. Ad
 writes other such parts. Open only a session file that you trust: its masks run as patterns on this computer.
 
 A replay does not compare a reaction of the business, and it does not compare the bytes of a media file.
+
+### The record that is always on
+
+The sandbox also records without a start: see [The Timeline](PAGE.md#the-timeline). In a test, `wa.session()` gives that
+record with its webhooks and API calls, and `wa.timeline` gives only the requests. Write the session to a file when a
+test fails, and open the file in the Timeline.
+
+By default a replay uses the numbers of the file. `--new-contacts` (`newContacts: true`) makes new contacts with new
+numbers, so a reset of your app is not necessary when it knows its users by number. `--contact <name or number>`
+(`contacts: ["Alice"]`) replays only that contact.
 
 ## Many contacts at one time
 

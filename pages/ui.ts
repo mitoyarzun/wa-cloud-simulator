@@ -28,6 +28,17 @@ interface ChatWin {
 }
 const layout: DeskLayout = { phone: saved.phone !== false, mode: (["tile", "list", "feed"].includes(saved.mode as string) ? saved.mode : "free") as DeskLayout["mode"], wins: saved.wins && typeof saved.wins === "object" ? saved.wins as DeskLayout["wins"] : {} };
 let state: ApiState | null = null;
+/** The state of the sandbox now. `state` is what the page shows: the same, or the chats at a moment of the past. */
+let live: ApiState | null = null;
+let liveLine: Line | null = null;
+/** A saved file that is open in the timeline. */
+let fileLine: (Line & { name: string; session: ApiSession }) | null = null;
+/** The request that the page shows, or null for now. */
+let step: number | null = null;
+/** The contact of the timeline. Empty: all. */
+let lineWho = "";
+/** The windows of the sandbox while a file is open. */
+let ownWins: DeskLayout["wins"] = {};
 let focused: string | null = null;
 let zTop = Math.max(1, ...Object.values(layout.wins).map((w) => Number(w.z) || 1));
 let big = false;
@@ -37,6 +48,8 @@ const wins = new Map<string, ChatWin>();
 
 let saveTimer = 0;
 function save() {
+  // The windows of an opened file are not the windows of this sandbox.
+  if (fileLine) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => localStorage.setItem("wacs-desk", JSON.stringify(layout)), 150);
 }
@@ -107,6 +120,7 @@ if (givenToken) {
 }
 const auth = (): Record<string, string> => { const t = sessionStorage.getItem("wacs-token"); return t ? { authorization: `Bearer ${t}` } : {}; };
 async function api<T = Record<string, never>>(method: string, path: string, body?: unknown, raw?: string): Promise<T> {
+  if (step !== null && method !== "GET" && /^\/api\/(contacts|broadcast)/.test(path)) throw new Error("The page shows a moment of the past. Select \"Back to now\" first.");
   const res = await fetch(path, { method, headers: { ...auth(), ...(raw ? { "content-type": raw } : body ? { "content-type": "application/json" } : {}) }, body: raw ? (body as BodyInit) : body ? JSON.stringify(body) : undefined });
   const json: { error?: string } = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error || res.statusText);
@@ -166,7 +180,9 @@ async function load() {
   if (loading) { again = true; return; }
   loading = true;
   try {
-    state = await api<ApiState>("GET", "/api/state");
+    live = await api<ApiState>("GET", "/api/state");
+    if (step !== null || $("log").classList.contains("on")) await loadLine();
+    state = view();
     restorePrices();
     sync();
   } finally {
@@ -260,7 +276,8 @@ function sync() {
   $("empty").hidden = state!.contacts.length > 0;
   filterChips();
   if (big) wall();
-  if ($("log").classList.contains("on")) renderLog();
+  document.body.classList.toggle("past", step !== null);
+  if ($("log").classList.contains("on")) renderLine();
   if ($<HTMLDialogElement>("d-tools").open) renderTools(false);
   save();
 }
@@ -364,6 +381,7 @@ function makeWin(g: ApiContact, L: WinLayout) {
     const flag = (body: object) => () => api("POST", `/api/contacts/${id}/flags`, body).catch(fail);
     openPop(more, [
       [`Close the ${state!.config.windowHours}-hour window`, () => api("POST", `/api/contacts/${id}/close-window`).catch(fail)],
+      ["Timeline of this contact", () => openLine(id)],
       [g?.auto ? "Autopilot: change or set off" : "Autopilot for this contact", () => openTools("auto", id)],
       [g?.blocked ? "Remove the block of the business" : "Block the business", flag({ blocked: !g?.blocked })],
       [g?.noAccount ? "This number has a WhatsApp account again" : "This number has no WhatsApp account", flag({ noAccount: !g?.noAccount })],
@@ -467,7 +485,7 @@ function updateWin(w: ChatWin, g: ApiContact, L: WinLayout) {
   w.stime.textContent = lastM ? time(lastM.at) : "";
   w.srow.classList.toggle("on", focused === w.id);
   const n = g.counts.text + g.counts.interactive + g.counts.template + g.counts.media;
-  w.sub.textContent = `+${g.waId} · ${n} received${g.auto ? (g.auto.silent ? " · silent" : " · autopilot") : ""}`;
+  w.sub.textContent = `+${g.waId}${g.replayOf ? " · replay" : ""} · ${n} received${g.auto ? (g.auto.silent ? " · silent" : " · autopilot") : ""}`;
   w.chip.title = `${g.name} · +${g.waId}`;
   w.pill.hidden = !g.blocked && !g.noAccount && (g.windowOpen || g.lastInboundAt === 0);
   w.pill.textContent = g.noAccount ? "no account" : g.blocked ? "blocked" : "window closed";
@@ -861,19 +879,257 @@ function filterChips() {
 }
 $<HTMLInputElement>("filter").oninput = filterChips;
 
-function renderLog() {
-  const log = $("log");
-  log.textContent = "";
-  const h = el("h2", "", "Webhooks, newest first");
-  const x = el("button", "btn", "Close");
-  x.onclick = () => $<HTMLButtonElement>("b-log").click();
-  h.append(x);
-  log.append(h);
-  if (state!.deliveries.length === 0) log.append(el("div", "stat", "No webhook yet."));
-  for (const d of [...state!.deliveries].reverse()) {
-    log.append(el("div", "row" + (d.error ? " bad" : ""), `${time(d.at)} ${d.kind}${d.fault ? ` [${d.fault}]` : ""} → ${d.status || "no answer"} (${d.ms} ms)${d.error ? " " + d.error : ""}`));
+// ---- The timeline: each request in order, the chats at that moment, replay, save ----
+
+/** The requests of this sandbox, or of an opened file. */
+interface Line { id: string; rev: number; base: ApiChats; entries: Map<number, ApiEntry> }
+async function loadLine() {
+  let got = await api<ApiTimeline>("GET", `/api/timeline?since=${liveLine?.rev ?? 0}`);
+  if (liveLine && got.id !== liveLine.id) {
+    // The sandbox was reset or started again.
+    liveLine = null;
+    if (!fileLine) step = null;
+    got = await api<ApiTimeline>("GET", "/api/timeline?since=0");
   }
+  liveLine ??= { id: got.id, rev: 0, base: got.base ?? {}, entries: new Map() };
+  for (const e of got.entries) liveLine.entries.set(e.n, e);
+  liveLine.rev = got.rev;
 }
+const line = () => fileLine ?? liveLine;
+/** The requests that the list shows: of all chats, or of the selected one. */
+const shown = () => [...(line()?.entries.values() ?? [])].filter((e) => !lineWho || e.contact === lineWho);
+
+/** The state that the page shows: the state of now, or the chats as they were at the selected request. */
+function view(): ApiState {
+  const from = line();
+  if (step === null || !from) return live!;
+  const chats: ApiChats = {};
+  for (const [id, chat] of Object.entries(from.base)) chats[id] = { name: chat.name, messages: [...chat.messages] };
+  const everyone = new Map(Object.entries(from.base).map(([id, chat]) => [id, chat.name]));
+  for (const e of from.entries.values()) {
+    for (const c of e.changes) {
+      if (c.name) everyone.set(c.contact, c.name);
+      if (e.n > step) continue;
+      if (!c.message) { delete chats[c.contact]; continue; }
+      const chat = (chats[c.contact] ??= { name: c.name ?? "", messages: [] });
+      const i = chat.messages.findIndex((m) => m.id === c.message!.id);
+      if (i < 0) chat.messages.push(c.message);
+      else chat.messages[i] = c.message;
+    }
+  }
+  const then = (waId: string, name: string, more: Partial<ApiContact> = {}): ApiContact => {
+    // The media files of an opened file are not in this sandbox.
+    const messages = (chats[waId]?.messages ?? []).map((m) => (fileLine && m.media?.url.startsWith("/media/") ? { ...m, media: undefined, text: m.text || `[${m.type}]` } : m));
+    const text = messages.filter((m) => m.dir === "out" && m.status !== "failed").length;
+    return { waId, name, lastInboundAt: 0, blocked: false, noAccount: false, cost: 0, ...more, messages, unread: 0, typing: false, auto: null, windowOpen: true, counts: { text, interactive: 0, template: 0, media: 0, failed: 0 } };
+  };
+  return { ...live!, contacts: fileLine ? [...everyone].map(([id, name]) => then(id, name)) : live!.contacts.map((c) => then(c.waId, c.name, { replayOf: c.replayOf })) };
+}
+
+/** Shows the chats as they were just after the request `n`. */
+function goTo(n: number) {
+  const e = line()?.entries.get(n);
+  if (!e) return;
+  step = n;
+  state = view();
+  sync();
+  if (e.contact && wins.has(e.contact)) {
+    if (layout.wins[e.contact].min) restore(e.contact);
+    else focus(e.contact);
+  }
+  for (const w of wins.values()) w.msgs.scrollTop = w.msgs.scrollHeight;
+  // The open request in the view, and its row below the tools of the panel.
+  const more = document.querySelector(".tl-more"), below = more !== null && more.getBoundingClientRect().bottom > $("log").getBoundingClientRect().bottom;
+  document.querySelector(".tl.on")?.scrollIntoView({ block: below ? "start" : "nearest" });
+}
+function move(by: 1 | -1) {
+  const list = shown();
+  const next = step === null ? (by < 0 ? list.at(-1) : undefined) : by < 0 ? list.filter((e) => e.n < step!).at(-1) : list.find((e) => e.n > step!);
+  if (next) goTo(next.n);
+}
+/** The windows of an opened file and of the sandbox are different ones. */
+function clearWindows() {
+  for (const w of wins.values()) { w.root.remove(); w.chip.remove(); w.srow.remove(); }
+  wins.clear();
+  focused = null;
+}
+function toNow() {
+  step = null;
+  if (fileLine) {
+    fileLine = null;
+    lineWho = "";
+    clearWindows();
+    layout.wins = ownWins;
+  }
+  state = view();
+  sync();
+  for (const w of wins.values()) w.msgs.scrollTop = w.msgs.scrollHeight;
+}
+function openLine(who?: string) {
+  if (who !== undefined) lineWho = who;
+  if (!$("log").classList.contains("on")) $<HTMLButtonElement>("b-log").click();
+  else renderLine();
+}
+
+const seconds = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+const pretty = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value, null, 2));
+
+function details(e: ApiEntry) {
+  const box = el("div", "tl-more");
+  const headers = Object.entries(e.headers).map(([k, v]) => `${k}: ${v}`).join("\n");
+  box.append(el("h3", "", e.dir === "webhook" ? "Webhook to your app" : "API call of your app"), el("pre", "", `${e.method} ${e.url}${headers ? `\n${headers}` : ""}${e.request == null ? "" : `\n\n${pretty(e.request)}`}`));
+  const answer = e.status === null ? "No answer yet" : e.status === 0 ? "No answer" : `Status ${e.status}, ${e.ms} ms`;
+  box.append(el("h3", "", `${e.dir === "webhook" ? "Answer of your app" : "Answer of the sandbox"}: ${answer}`));
+  if (e.error && e.response == null) box.append(el("div", "bad", e.error));
+  if (e.response != null) box.append(el("pre", "", pretty(e.response)));
+  if (e.dir === "webhook" && !fileLine) {
+    const again = el("button", "btn small", "Send again");
+    again.title = "Send the same bytes one more time. A bot that knows the id of the message does nothing.";
+    again.onclick = () => { toNow(); api("POST", "/api/timeline/resend", { n: e.n }).catch(fail); };
+    box.append(again);
+  }
+  return box;
+}
+
+function lineRow(e: ApiEntry) {
+  const bad = e.error !== null || (e.status !== null && e.status >= 400);
+  const row = el("button", `tl ${e.dir}${bad ? " bad" : ""}${e.kind === "status" ? " quiet" : ""}`);
+  row.type = "button";
+  const what = el("span", "what");
+  const who = e.contact && !lineWho ? names.get(e.contact) ?? `+${e.contact}` : "";
+  what.append(...(who ? [el("b", "", who), " "] : []), e.label, e.fault ? ` [${e.fault}]` : "");
+  row.append(el("span", "t", seconds(e.at)), el("span", "dir", e.dir === "webhook" ? "→" : "←"), what, el("span", "st", e.status === null ? "…" : e.status === 0 ? "no answer" : String(e.status)));
+  row.title = `${e.dir === "webhook" ? "Webhook to your app" : "API call of your app"}: ${e.label}${e.error ? `\n${e.error}` : ""}`;
+  row.onclick = () => (step === e.n ? toNow() : goTo(e.n));
+  return row;
+}
+
+/** The rows that the list has now, so that a new request does not make all rows again. */
+let rows = new Map<number, { key: string; node: HTMLElement }>();
+let rowsOf = "";
+const names = new Map<string, string>();
+function renderLine() {
+  const from = line();
+  if (!from) return;
+  names.clear();
+  for (const [id, chat] of Object.entries(from.base)) names.set(id, chat.name);
+  for (const e of from.entries.values()) for (const c of e.changes) if (c.name) names.set(c.contact, c.name);
+  for (const g of state!.contacts) names.set(g.waId, g.name);
+
+  const who = $<HTMLSelectElement>("tl-who");
+  if (lineWho && !names.has(lineWho)) lineWho = "";
+  // Two contacts can have the same name: a replay makes a second one.
+  const options = [["", "All chats"], ...[...names].map(([id, name]) => [id, `${name}, +${id}`])];
+  if (JSON.stringify(options) !== who.dataset.options) {
+    who.dataset.options = JSON.stringify(options);
+    who.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+  }
+  who.value = lineWho;
+
+  const list = shown(), box = $("tl-list");
+  const key = `${from.id}|${lineWho}`;
+  const atEnd = $("log").scrollHeight - $("log").scrollTop - $("log").clientHeight < 60;
+  if (rowsOf !== key) {
+    rowsOf = key;
+    rows = new Map();
+    box.replaceChildren();
+  }
+  // The open details stay as they are, with their scroll place, until the request changes.
+  const more = box.querySelector<HTMLElement>(".tl-more"), detailsOf = `${key}|${step}|${step === null ? "" : from.entries.get(step)?.rev}`;
+  if (more && more.dataset.of !== detailsOf) more.remove();
+  box.querySelector(".stat")?.remove();
+  for (const e of list) {
+    const old = rows.get(e.n);
+    const k = `${e.status}|${e.label}|${e.error}`;
+    if (old?.key === k) continue;
+    const node = lineRow(e);
+    if (old) old.node.replaceWith(node);
+    else box.append(node);
+    rows.set(e.n, { key: k, node });
+  }
+  for (const [n, { node }] of rows) {
+    node.classList.toggle("on", n === step);
+    node.classList.toggle("later", step !== null && n > step);
+    node.setAttribute("aria-expanded", String(n === step));
+    if (n === step && !node.nextElementSibling?.classList.contains("tl-more")) {
+      const open = details(from.entries.get(n)!);
+      open.dataset.of = detailsOf;
+      node.after(open);
+    }
+  }
+  if (list.length === 0) box.append(el("div", "row stat", "No request yet. Write as a contact."));
+  else if (step === null && atEnd) $("log").scrollTop = $("log").scrollHeight;
+
+  const i = list.findIndex((e) => e.n === step);
+  $("tl-pos").textContent = step === null ? `Now · ${list.length} request${list.length === 1 ? "" : "s"}` : i < 0 ? `A different chat · ${list.length} requests` : `Step ${i + 1} of ${list.length}`;
+  $<HTMLButtonElement>("tl-prev").disabled = step === null ? list.length === 0 : !list.some((e) => e.n < step!);
+  $<HTMLButtonElement>("tl-next").disabled = step === null || !list.some((e) => e.n > step!);
+  $("tl-live").hidden = step === null;
+  $("tl-live").textContent = fileLine ? "Close the file" : "Back to now";
+  $("tl-replay").textContent = lineWho ? `Replay ${names.get(lineWho)}` : "Replay all chats";
+  $("tl-replay").title = "Do the same actions again as new contacts with new numbers, and compare the answers of your app.";
+  $("tl-save").hidden = fileLine !== null;
+}
+$<HTMLSelectElement>("tl-who").onchange = () => { lineWho = $<HTMLSelectElement>("tl-who").value; renderLine(); };
+$("tl-prev").onclick = () => move(-1);
+$("tl-next").onclick = () => move(1);
+$("tl-live").onclick = () => toNow();
+$("tl-x").onclick = () => $("b-log").click();
+$("log").addEventListener("keydown", (event) => {
+  if ((event.target as Element).closest("select,input") || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+  event.preventDefault();
+  move(event.key === "ArrowLeft" ? -1 : 1);
+});
+$("tl-replay").onclick = async () => {
+  const out = $("tl-report"), button = $<HTMLButtonElement>("tl-replay");
+  const who = lineWho, file = fileLine;
+  out.hidden = false;
+  out.classList.remove("bad");
+  out.textContent = "The replay runs…";
+  button.disabled = true;
+  toNow();
+  try {
+    const report = file
+      ? await api<ApiReport>("POST", "/api/replay", { session: { ...file.session, trace: undefined }, options: { newContacts: true, ...(who ? { contacts: [who] } : {}) } })
+      : await api<ApiReport>("POST", "/api/timeline/replay", who ? { contact: who } : {});
+    out.textContent = reportText(report);
+    out.classList.toggle("bad", !report.ok);
+    await load();
+    if (step === null) for (const c of report.contacts.slice(0, 12)) if (layout.wins[c.waId]?.min) restore(c.waId);
+  } catch (error) {
+    out.textContent = String((error as Error).message || error);
+    out.classList.add("bad");
+  } finally {
+    button.disabled = false;
+  }
+};
+$("tl-save").onclick = async () => {
+  try {
+    download(await api<ApiSession>("GET", `/api/timeline/session${lineWho ? `?contact=${lineWho}` : ""}`));
+  } catch (error) { fail(error); }
+};
+$("tl-open").onclick = () => $("tl-file").click();
+$<HTMLInputElement>("tl-file").onchange = async () => {
+  const input = $<HTMLInputElement>("tl-file"), f = input.files![0];
+  if (!f) return;
+  input.value = "";
+  try {
+    const session: ApiSession = JSON.parse(await f.text());
+    const trace = session?.trace;
+    if (!Array.isArray(trace?.entries) || !Array.isArray(session.steps)) throw new Error("This file has no requests in it. A record of an older version runs in Tools, then Record and replay.");
+    if (trace.entries.length === 0) throw new Error("The timeline of this file is empty.");
+    if (!fileLine) ownWins = layout.wins;
+    clearWindows();
+    layout.wins = {};
+    lineWho = "";
+    fileLine = { id: `file ${f.name} ${Date.now()}`, rev: 0, base: trace.base ?? {}, entries: new Map(trace.entries.map((e) => [e.n, e])), name: f.name, session };
+    $("tl-report").hidden = true;
+    goTo(trace.entries[0].n);
+  } catch (error) {
+    if (fileLine) toNow();
+    fail(error);
+  }
+};
 
 // ---- Fake photos: a generated picture with the name of the contact. No file is necessary. ----
 
@@ -974,8 +1230,9 @@ $<HTMLButtonElement>("b-phone").onclick = () => { layout.phone = !layout.phone; 
 $<HTMLButtonElement>("b-big").onclick = () => setBig(true);
 $<HTMLButtonElement>("exit").onclick = () => setBig(false);
 $<HTMLButtonElement>("b-log").onclick = () => {
-  renderLog();
   const on = $("log").classList.toggle("on");
+  if (on) load().then(() => { if (step === null) $("log").scrollTop = $("log").scrollHeight; }).catch(fail);
+  else if (step !== null) toNow();
   $<HTMLButtonElement>("b-log").setAttribute("aria-pressed", String(on));
   setTimeout(() => dispatchEvent(new Event("resize")), 260);
 };
@@ -1009,6 +1266,12 @@ function renderFlags() {
     b.onclick = () => openTools(tab);
     box.append(b, " ");
   };
+  if (step !== null) {
+    const b = el("button", "flag", fileLine ? `File: ${fileLine.name}` : "A moment of the past");
+    b.title = "The chats are as they were at the selected request. Select to go back to now.";
+    b.onclick = () => toNow();
+    box.append(b, " ");
+  }
   const f = state!.faults;
   if (f.duplicate || f.delayMs || f.shuffleStatuses || f.retry || f.graph !== "none") add("Faults on", "faults", "The sandbox causes failures on purpose. Select to change them.");
   if (state!.clockOffset) add(`Clock ${state!.clockOffset > 0 ? "+" : "−"} ${hoursText(Math.abs(state!.clockOffset))}`, "clock", "The clock of the sandbox is not the real time.");
@@ -1088,19 +1351,33 @@ $<HTMLButtonElement>("a-set").onclick = () => api("POST", "/api/auto", { waIds: 
 $<HTMLButtonElement>("a-off").onclick = () => api("POST", "/api/auto", { waIds: autoTargets(), auto: null }).catch(fail);
 $<HTMLSelectElement>("a-for").onchange = () => renderTools(false);
 
+/** Saves a session as a file of the browser. Gives the name of the file. */
+function download(session: ApiSession): string {
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(session, null, 2)], { type: "application/json" }));
+  a.download = `session-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return a.download;
+}
+function reportText(report: ApiReport): string {
+  const lines = [`${report.ok ? "Same" : "DIFFERENT"}: ${report.compared} messages of the business compared, ${report.differences.length} differences, ${report.ms} ms.`];
+  for (const d of report.differences) {
+    lines.push(`\nStep ${d.step}, ${d.contact || "the sandbox"}: ${d.kind}${d.message ? ": " + d.message : ""}`);
+    if (d.expected) lines.push(`  in the record: ${JSON.stringify(d.expected)}`);
+    if (d.got) lines.push(`  now:           ${JSON.stringify(d.got)}`);
+  }
+  return lines.join("\n");
+}
 $<HTMLButtonElement>("r-start").onclick = () => api("POST", "/api/recording/start").catch(fail);
 $<HTMLButtonElement>("r-stop").onclick = async () => {
   try {
     const { session } = await api<{ session: ApiSession | null }>("POST", "/api/recording/stop");
     if (!session) return;
-    const a = el("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(session, null, 2)], { type: "application/json" }));
-    a.download = `session-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    const name = download(session);
     const out = $("r-out");
     out.hidden = false;
-    out.textContent = `Saved ${a.download}: ${session.steps.length} steps, ${session.contacts.length} contacts.`;
+    out.textContent = `Saved ${name}: ${session.steps.length} steps, ${session.contacts.length} contacts.`;
   } catch (error) { fail(error); }
 };
 $<HTMLButtonElement>("r-run").onclick = async () => {
@@ -1112,13 +1389,7 @@ $<HTMLButtonElement>("r-run").onclick = async () => {
   $<HTMLButtonElement>("r-run").disabled = true;
   try {
     const report = await api<ApiReport>("POST", "/api/replay", { session: JSON.parse(await f.text()), options: { timeoutMs: Number($<HTMLInputElement>("r-timeout").value) * 1000 } });
-    const lines = [`${report.ok ? "Same" : "DIFFERENT"}: ${report.compared} messages of the business compared, ${report.differences.length} differences, ${report.ms} ms.`];
-    for (const d of report.differences) {
-      lines.push(`\nStep ${d.step}, ${d.contact || "the sandbox"}: ${d.kind}${d.message ? ": " + d.message : ""}`);
-      if (d.expected) lines.push(`  in the record: ${JSON.stringify(d.expected)}`);
-      if (d.got) lines.push(`  now:           ${JSON.stringify(d.got)}`);
-    }
-    out.textContent = lines.join("\n");
+    out.textContent = reportText(report);
     out.classList.toggle("bad", !report.ok);
   } catch (error) {
     out.textContent = String((error as Error).message || error);

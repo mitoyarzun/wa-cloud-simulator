@@ -29,5 +29,9 @@ The page uses this API. A test can use it too.
 | `POST /api/prices` `{currency?, freeServicePerMonth?, rows?, templates?}` | Sets the prices |
 | `POST /api/recording/start`, `POST /api/recording/stop` | Starts a record. Stops it and gives the session |
 | `POST /api/replay` `{session, options?}` | Runs a session and gives the report |
+| `GET /api/timeline?since=<rev>` | The webhooks and the API calls in order. `since`: only those that changed after this `rev` |
+| `GET /api/timeline/session?contact=<number>` | The record that is always on, as a session with its requests. No `contact`: all |
+| `POST /api/timeline/replay` `{contact?, options?}` | Replays that record as new contacts and gives the report |
+| `POST /api/timeline/resend` `{n}` | Sends webhook `n` of the timeline again, with the same bytes |
 | `POST /api/config` `{concurrency?, autosave?, names?}` | Sets the webhook limit, the autosave and the set of names |
 | `POST /api/reset` | Deletes all contacts and chats |

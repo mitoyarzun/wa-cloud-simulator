@@ -69,6 +69,8 @@ interface ApiContact {
   blocked: boolean;
   noAccount: boolean;
   auto: ApiAuto | null;
+  /** For a contact that a replay made: the number of the first contact. */
+  replayOf?: string;
   // The server adds these two in `snapshot`.
   cost: number;
   windowOpen: boolean;
@@ -159,11 +161,43 @@ interface ApiState {
 interface ApiSession {
   steps: unknown[];
   contacts: unknown[];
+  trace?: { base: ApiChats; entries: ApiEntry[] };
+}
+
+type ApiChats = Record<string, { name: string; messages: ApiMessage[] }>;
+
+/** One webhook or one API call of the app (src/timeline.ts). */
+interface ApiEntry {
+  n: number;
+  rev: number;
+  at: number;
+  dir: "webhook" | "api";
+  kind: string;
+  contact: string | null;
+  label: string;
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  request: unknown;
+  status: number | null;
+  response: unknown;
+  error: string | null;
+  ms: number;
+  fault: string | null;
+  changes: { contact: string; name?: string; message?: ApiMessage }[];
+}
+
+interface ApiTimeline {
+  id: string;
+  rev: number;
+  base?: ApiChats;
+  entries: ApiEntry[];
 }
 
 interface ApiReport {
   ok: boolean;
   compared: number;
   ms: number;
+  contacts: { name: string; waId: string }[];
   differences: { step: number; contact?: string; kind: string; message?: string; expected?: unknown; got?: unknown }[];
 }

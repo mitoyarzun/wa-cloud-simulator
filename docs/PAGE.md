@@ -12,9 +12,9 @@ The List layout shows one chat as a phone screen.
 
 ![The list of contacts on the left and one chat as a phone screen](media/list.png)
 
-The Webhooks panel shows each delivery to your app, with the status of the answer and the time.
+The Timeline shows each webhook and each API call of your app. Here the chats are as they were at the selected request.
 
-![The Webhooks panel next to the chat windows](media/webhooks.png)
+![The Timeline next to the chat windows, with one request open](media/timeline.png)
 
 The Tools dialog causes the failures of production on purpose. It also has the clock, the autopilot, the record and the prices.
 
@@ -36,7 +36,7 @@ A large screen with 24 contacts:
   generated picture, so no file is necessary. "Send as all" sends one text as each contact.
 - **More contact actions.** A reaction, a quoted reply, a location, a voice note, a deleted message,
   a message of an unknown kind, a block of the business, and a number with no account.
-- **Signed webhooks.** Each webhook has `X-Hub-Signature-256`. The page shows each delivery and its result.
+- **Signed webhooks.** Each webhook has `X-Hub-Signature-256`. The Timeline shows each one and its result.
 - **Messages of the business.** Text, reply buttons, a list, a link button, media by link or by an uploaded
   file (`POST /<phone id>/media`, for the provider `meta`), templates, and
   mark-as-read with the typing indicator. The statuses `sent`, `delivered` and `read` follow.
@@ -61,13 +61,35 @@ Each contact is a small chat window on a desk.
 - **Tile.** All open windows in a grid.
 - **List.** The contacts on the left with the last message, one large chat on the right.
 - **Feed.** The messages of all contacts in one line of time, newest first. A click opens the chat.
-- **Webhooks.** A panel on the right with each delivery and its result. It pushes the desk.
+- **Timeline.** A panel on the right with each request in order. It pushes the desk.
 - **Big screen.** Only the open windows, as a wall that fills the screen. Esc exits.
 - **Add contacts.** A count of random contacts, or a list with one contact on each line: a name, a number, or the two.
 - **Fake photos.** The attach button sends one or five generated pictures.
 - **Colors.** A selector: as the system, light or dark.
 - **Phone.** In the List view, the chat shows as a phone screen or fills the space.
 - **Chat background.** A drawing of this project. It is not the artwork of WhatsApp.
+
+## The Timeline
+
+The sandbox records each webhook (→) and each API call of your app (←) all the time, so a failure that you see is
+already in the record.
+
+- **Go back.** Select a request, or use the two arrow buttons or the arrow keys. The chats show how they were just after that
+  request, and the request opens with its body and its answer. The chats of the past are for reading only. "Back to
+  now" ends it. Your app does not go back: the sandbox cannot change its memory.
+- **One chat.** Select a contact at the top of the panel, or "Timeline of this contact" in the menu of its window.
+- **Replay.** The same actions again, for all chats or for the selected one, with a comparison of the answers. The
+  replay makes new contacts with the same names and new numbers, because your app still knows the old ones. A replay
+  that has a move of the clock moves the clock of the sandbox again, for all contacts.
+- **Send again.** One webhook with the same bytes and the same signature. An app that knows the message id must do nothing.
+- **Save** and **Open a file.** One file with the actions, the messages and the requests of all chats, or of the
+  selected one. The file has the texts, the names, the numbers and small media files: look at it before you share it. It
+  has no access token. An opened file shows its chats in place of the chats of the sandbox, until you close it.
+
+The Timeline keeps the last 1,000 requests and the last 5,000 steps for a replay. A reset or a restart of the sandbox
+deletes them.
+
+## More
 
 - **Message actions.** Move the pointer on a message and select the button with three dots: reply, react, delete.
 - **Tools.** One dialog with five parts: Faults, Clock, Autopilot, Record and replay, Prices. The bar shows
