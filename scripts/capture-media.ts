@@ -22,6 +22,7 @@ import { ROOT } from "../src/root.js";
 // Playwright is not a dependency of this package. These interfaces name only what this script uses.
 interface Locator {
   click(): Promise<void>;
+  selectOption(value: string): Promise<unknown>;
   hover(): Promise<void>;
   pressSequentially(text: string, options?: { delay?: number }): Promise<void>;
   getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
@@ -255,17 +256,32 @@ if (only === "all" || only === "video") {
   await chloe.heard("open from Tuesday");
   await sleep(1200);
 
-  await click(page.locator("#b-log"));
-  await sleep(2000);
-  await click(page.locator("#b-log"));
-  await click(page.locator("#b-list"));
-  await sleep(500);
-  await click(page.locator("#side .srow").first());
-  await sleep(1800);
+  // The Timeline: back in time in the chat of Alice, and then forward again at twice the speed.
   await click(page.locator("#b-tile"));
+  await click(page.locator("#b-log"));
+  await sleep(1300);
+  await page.locator("#tl-who").hover();
+  await sleep(300);
+  await page.locator("#tl-who").selectOption("14155550101");
+  await sleep(900);
+  await page.locator("#tl-prev").hover();
+  for (let i = 0; i < 9; i++) {
+    await page.locator("#tl-prev").click();
+    await sleep(380);
+  }
+  await sleep(900);
+  await page.locator("#tl-speed").hover();
+  await page.locator("#tl-speed").selectOption("2");
+  await sleep(500);
+  await click(page.locator("#tl-play"));
+  await page.locator('#tl-play[data-on="false"]').waitFor();
+  await sleep(900);
+  await click(page.locator("#tl-live"));
   await sleep(600);
+  await click(page.locator("#b-log"));
+  await sleep(400);
   await click(page.locator("#t-dark"));
-  await sleep(2200);
+  await sleep(1800);
   await context.close();
 
   const webm = join(tmp, readdirSync(tmp).find((file) => file.endsWith(".webm"))!);

@@ -8,7 +8,7 @@ pictures. No Meta app, no test number and no tunnel are necessary.
 wa-cloud-simulator is an independent project. It is not affiliated with, endorsed by or sponsored by Meta or
 WhatsApp. "WhatsApp" is a trademark of its owner. This text uses it only to name the API.
 
-![A booking bot answers three contacts on the desk of the sandbox](docs/media/demo.gif)
+![A booking bot answers three contacts. Then the Timeline goes back in time in one chat, and plays it again](docs/media/demo.gif)
 
 The same record with more detail: [docs/media/demo.mp4](docs/media/demo.mp4).
 

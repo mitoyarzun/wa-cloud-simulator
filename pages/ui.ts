@@ -936,6 +936,8 @@ function goTo(n: number) {
   if (e.contact && wins.has(e.contact)) {
     if (layout.wins[e.contact].min) restore(e.contact);
     else focus(e.contact);
+    // On a full grid, the chat can be below the edge of the desk.
+    if (layout.mode === "tile") wins.get(e.contact)!.root.scrollIntoView({ block: "nearest" });
   }
   for (const w of wins.values()) w.msgs.scrollTop = w.msgs.scrollHeight;
   // The open request in the view, and its row below the tools of the panel.

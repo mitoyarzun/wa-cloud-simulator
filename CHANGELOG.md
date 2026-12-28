@@ -3,7 +3,7 @@
 Each version of the package has a section here, with the newest version first. A test fails when the version
 in `package.json` has no section, so add the section in the same commit as the new version number.
 
-## 0.6.0 (not released)
+## 0.6.0 (2026-12-28)
 
 ### New
 
